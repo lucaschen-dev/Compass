@@ -8,6 +8,7 @@ import 'app_ui.dart';
 import 'chat_friend_directory.dart';
 import 'chat_reply_gesture.dart';
 import 'community_models.dart';
+import 'moderation/text_moderation.dart';
 import 'school_demo.dart';
 
 export 'chat_friend_directory.dart'
@@ -501,6 +502,11 @@ class _ConversationPageState extends State<ConversationPage> {
     final replyTo = _replyTo;
     final photo = _photo;
     if (_busy || _unavailable || (text.trim().isEmpty && photo == null)) return;
+    final blocked = await TextModeration.blockReason(text);
+    if (blocked != null) {
+      if (mounted) showAppError(context, blocked);
+      return;
+    }
     final previousMessageId = thread.messages.lastOrNull?.id;
     _draft?.cancel();
     setState(() => _busy = true);
@@ -606,6 +612,12 @@ class _ConversationPageState extends State<ConversationPage> {
     );
     controller.dispose();
     if (text != null && mounted) {
+      final blocked = await TextModeration.blockReason(text);
+      if (!mounted) return;
+      if (blocked != null) {
+        showAppError(context, blocked);
+        return;
+      }
       await appSave(context, () => _modify(message, text: text));
     }
   }

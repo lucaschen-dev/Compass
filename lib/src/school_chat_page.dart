@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'app_ui.dart';
 import 'data/friend_repository.dart';
 import 'data/school_chat_repository.dart';
+import 'moderation/text_moderation.dart';
 
 class SchoolChatPage extends StatefulWidget {
   const SchoolChatPage({
@@ -210,6 +211,11 @@ class _SchoolConversationPageState extends State<_SchoolConversationPage> {
     if (_sending || _composing || text.isEmpty) return;
     if (text.length > schoolChatMessageLimit) {
       showAppError(context, 'Please shorten this message before sending.');
+      return;
+    }
+    final blocked = await TextModeration.blockReason(text);
+    if (blocked != null) {
+      if (mounted) showAppError(context, blocked);
       return;
     }
     setState(() => _sending = true);

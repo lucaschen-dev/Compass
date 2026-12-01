@@ -13,5 +13,6 @@
 - Cloudflare Worker/static assets: https://developers.cloudflare.com/workers/vite-plugin/reference/static-assets/
 - Worker asset binding: https://developers.cloudflare.com/workers/static-assets/binding/
 - Fetch/redirect semantics: https://developers.cloudflare.com/workers/runtime-apis/request/
+- Client-side text moderation (web-safe): https://pub.dev/packages/safe_text
 
 Post categories and ownership/reply behavior were checked against the user's existing Buckley SwiftUI source. The new category/subtag recommendation model extends that behavior without restoring the retired backend. Real email delivery is deliberately unavailable until a provider exists.

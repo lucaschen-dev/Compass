@@ -9,6 +9,7 @@ import 'campus_photo_media.dart';
 import 'campus_photos_page.dart';
 import 'community_models.dart';
 import 'for_you_page.dart';
+import 'moderation/text_moderation.dart';
 import 'recommendations.dart';
 
 class CommunityFeed extends StatefulWidget {
@@ -833,6 +834,11 @@ class _PostDetailState extends State<PostDetail> {
   Future<void> _sendComment(CommunityPost post) async {
     final text = _reply.text.trim();
     if (text.isEmpty || _busy) return;
+    final blocked = await TextModeration.blockReason(text);
+    if (blocked != null) {
+      if (mounted) showAppError(context, blocked);
+      return;
+    }
     final community = widget.community;
     setState(() => _busy = true);
     try {
@@ -1140,6 +1146,13 @@ class _PostComposerState extends State<_PostComposer> {
         context,
         'Reselect photos from this older draft to share up to $galleryPhotoLimit photos.',
       );
+      return;
+    }
+    final blocked =
+        await TextModeration.blockReason(title) ??
+        await TextModeration.blockReason(body);
+    if (blocked != null) {
+      if (mounted) showAppError(context, blocked);
       return;
     }
     setState(() => _busy = true);

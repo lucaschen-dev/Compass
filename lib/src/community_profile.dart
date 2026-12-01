@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'app_ui.dart';
 import 'community_feed.dart';
 import 'community_models.dart';
+import 'moderation/text_moderation.dart';
 import 'school_demo.dart';
 
 class CommunityProfilePage extends StatefulWidget {
@@ -294,13 +295,22 @@ class _EditProfileState extends State<_EditProfile> {
                       showAppError(context, 'Enter your full name.');
                       return;
                     }
+                    final name = _name.text.trim();
+                    final bio = _bio.text.trim();
+                    final blocked =
+                        await TextModeration.blockReason(name) ??
+                        await TextModeration.blockReason(bio);
+                    if (blocked != null) {
+                      if (context.mounted) showAppError(context, blocked);
+                      return;
+                    }
                     setState(() => _busy = true);
                     try {
                       await widget.c.change(
                         () => widget.c.profile = CommunityProfile(
-                          name: _name.text.trim(),
+                          name: name,
                           grade: _grade,
-                          bio: _bio.text.trim(),
+                          bio: bio,
                           avatar: widget.c.profile.avatar,
                         ),
                       );

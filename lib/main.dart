@@ -22,6 +22,7 @@ import 'src/firebase/compass_scope.dart';
 import 'src/firebase/firebase_accounts.dart';
 import 'src/firebase/firebase_bootstrap.dart';
 import 'src/firebase/firebase_test_env.dart';
+import 'src/moderation/text_moderation.dart';
 import 'src/recommendations.dart';
 import 'src/school_calendar_data.dart';
 import 'src/school_demo.dart';
@@ -49,6 +50,7 @@ Iterable<String> _requirementIdsFor(DemoSchool school) => {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  TextModeration.ensureReady();
   await FirebaseBootstrap.initialize();
   final preferences = SharedPreferencesAsync();
   Map<String, Object?> saved = {};
