@@ -8,8 +8,9 @@ import 'package:material_ui/material_ui.dart';
 import 'compass_backdrop.dart';
 import 'school_demo.dart';
 
-String shortSchoolName(DemoSchool school) =>
-    school.isRegistered ? school.name : school.name.replaceAll(' High School', '');
+String shortSchoolName(DemoSchool school) => school.isRegistered
+    ? school.name
+    : school.name.replaceAll(' High School', '');
 
 class CompassMark extends StatelessWidget {
   const CompassMark({super.key, this.size = 36});
@@ -92,6 +93,8 @@ class SchoolMark extends StatelessWidget {
       'cedarbrook' => Icons.water_outlined,
       _ => Icons.school_outlined,
     };
+    final glyph = Icon(mark, size: size * .68, color: accent);
+    final logo = school.logoBytes;
     return Semantics(
       label: '${school.name} logo',
       child: Container(
@@ -103,7 +106,16 @@ class SchoolMark extends StatelessWidget {
               : Color.alphaBlend(accent.withValues(alpha: .14), colors.surface),
           borderRadius: BorderRadius.circular(size * .3),
         ),
-        child: Icon(mark, size: size * .68, color: accent),
+        child: logo == null
+            ? glyph
+            : ClipRRect(
+                borderRadius: BorderRadius.circular(size * .3),
+                child: Image.memory(
+                  logo,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, _, _) => glyph,
+                ),
+              ),
       ),
     );
   }

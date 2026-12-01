@@ -29,14 +29,17 @@ import 'src/firebase/compass_remote.dart';
 import 'src/firebase/compass_scope.dart';
 import 'src/firebase/firebase_accounts.dart';
 import 'src/firebase/firebase_bootstrap.dart';
-import 'src/firebase/firebase_test_env.dart';
 import 'src/moderation/text_moderation.dart';
 import 'src/recommendations.dart';
 import 'src/school_calendar_data.dart';
 import 'src/school_demo.dart';
+import 'src/school_applications_page.dart';
 import 'src/school_registration_page.dart';
+import 'src/school_sign_in_settings.dart';
 
+const compassDemoBuild = bool.fromEnvironment('demo');
 const _selectedSchoolKey = 'compass.preview.selectedSchool';
+const _demoSchoolIds = {'alderline', 'cedarbrook'};
 
 String _cultureReadKey(DemoSchool school, String id) =>
     'compass.preview.${school.id}.culture.read.$id';
@@ -70,6 +73,8 @@ DemoSchool _schoolFromRegistry(RegisteredSchool school) => DemoSchool(
       .toUpperCase(),
   emailDomain: school.emailDomain,
   brandColor: int.tryParse(school.color.replaceFirst('#', ''), radix: 16),
+  logoBytes: school.logoBytes,
+  allowGoogleSignIn: school.allowGoogleSignIn,
   student: const DemoPerson(
     id: 'me',
     name: 'Student',
@@ -86,10 +91,15 @@ DemoSchool _schoolFromRegistry(RegisteredSchool school) => DemoSchool(
   ucRequirements: const [],
 );
 
-Future<void> main() async {
+Future<void> main() => runCompass(demoBuild: compassDemoBuild);
+
+Future<void> runCompass({
+  required bool demoBuild,
+  bool startInDemo = false,
+}) async {
   WidgetsFlutterBinding.ensureInitialized();
   TextModeration.ensureReady();
-  await FirebaseBootstrap.initialize();
+  if (!demoBuild) await FirebaseBootstrap.initialize();
   final preferences = SharedPreferencesAsync();
   Map<String, Object?> saved = {};
   try {
@@ -100,7 +110,7 @@ Future<void> main() async {
             entry.key == deletionReceiptKey)
           entry.key: entry.value,
     };
-    for (final school in demoSchools) {
+    for (final school in demoBuild ? demoSchools : const <DemoSchool>[]) {
       final accounts = LocalAccounts(
         preferences,
         school,
@@ -117,7 +127,14 @@ Future<void> main() async {
     debugPrint('Could not load saved Compass preview data: $error');
   }
 
-  runApp(CompassApp(preferences: preferences, saved: saved));
+  runApp(
+    CompassApp(
+      preferences: preferences,
+      saved: saved,
+      demoBuild: demoBuild,
+      startInDemo: startInDemo,
+    ),
+  );
 }
 
 class CompassApp extends StatefulWidget {
@@ -126,11 +143,15 @@ class CompassApp extends StatefulWidget {
     required this.preferences,
     required this.saved,
     this.schoolRegistry,
-  });
+    this.demoBuild = false,
+    this.startInDemo = false,
+  }) : assert(!startInDemo || demoBuild);
 
   final SharedPreferencesAsync preferences;
   final Map<String, Object?> saved;
   final SchoolRegistry? schoolRegistry;
+  final bool demoBuild;
+  final bool startInDemo;
 
   @override
   State<CompassApp> createState() => _CompassAppState();
@@ -144,11 +165,17 @@ class _CompassAppState extends State<CompassApp> {
   final _syncNotice = ValueNotifier<String?>(null);
   CompassRemote? _remote;
   FirestoreGateway? _gateway;
+  bool get _firebaseEnabled => !widget.demoBuild && FirebaseBootstrap.isReady;
+  late bool _demoActive = widget.demoBuild && widget.startInDemo;
   late final SchoolRegistry? _registry =
       widget.schoolRegistry ??
-      (FirebaseBootstrap.isReady
+      (_firebaseEnabled
           ? FirebaseSchoolRegistry(firestore: FirebaseFirestore.instance)
           : null);
+  late final _registration = FirebaseSchoolRegistrationRepository(
+    firestore: FirebaseFirestore.instance,
+    auth: FirebaseAuth.instance,
+  );
   bool _restoring = false;
   final _communities = <String, CommunityController>{};
   late final Map<String, Object?> _stored;
@@ -171,24 +198,46 @@ class _CompassAppState extends State<CompassApp> {
             .where((m) => m.name == saved['compass.preview.theme'])
             .firstOrNull ??
         ThemeMode.system;
-    for (final school in demoSchools) {
-      _initializeSchool(school);
-      if (saved[_selectedSchoolKey] == school.id) _school = school;
-    }
-    if (_school case final school?) {
-      _account = _accountsBySchool[school.id]!.find(
-        saved['compass.preview.${school.id}.session'] as String? ?? '',
-      );
-      if (_account == null) _school = null;
-    }
-    if (FirebaseBootstrap.isReady) {
+    if (_demoActive) _restoreDemoSession();
+    if (_firebaseEnabled) {
       _restoring = true;
       unawaited(_restoreRemoteSession());
     }
   }
 
+  void _restoreDemoSession() {
+    for (final school in demoSchools) {
+      _initializeSchool(school);
+      if (_stored[_selectedSchoolKey] != school.id) continue;
+      final savedKey = _stored['compass.preview.${school.id}.session'];
+      final account = _accountsBySchool[school.id]!.find(
+        savedKey is String ? savedKey : '',
+      );
+      if (account != null) {
+        _school = school;
+        _account = account;
+      }
+    }
+  }
+
+  void _activateDemo(BuildContext context) {
+    if (!widget.demoBuild || _demoActive) return;
+    setState(() {
+      _demoActive = true;
+      _restoreDemoSession();
+    });
+    if (_account == null) unawaited(_chooseSchool(context));
+  }
+
   void _initializeSchool(DemoSchool school) {
-    if (_accountsBySchool.containsKey(school.id)) return;
+    final previous = _accountsBySchool[school.id];
+    if (previous != null) {
+      if (previous is FirebaseSchoolAccounts &&
+          previous.school.allowGoogleSignIn != school.allowGoogleSignIn) {
+        _accountsBySchool[school.id] = _accountsFor(school, null);
+      }
+      return;
+    }
     final saved = _stored;
     _accountsBySchool[school.id] = _accountsFor(
       school,
@@ -223,13 +272,13 @@ class _CompassAppState extends State<CompassApp> {
   }
 
   SchoolAccounts _accountsFor(DemoSchool school, Object? stored) {
-    if (FirebaseBootstrap.isReady) {
+    if (_firebaseEnabled) {
       return FirebaseSchoolAccounts(
         school: school,
         preferences: widget.preferences,
       );
     }
-    if (isFlutterTest) return LocalAccounts(widget.preferences, school, stored);
+    if (_demoActive) return LocalAccounts(widget.preferences, school, stored);
     return UnavailableAccounts(school);
   }
 
@@ -244,19 +293,23 @@ class _CompassAppState extends State<CompassApp> {
     }
   }
 
-  Future<bool> _enterExistingAccount(User user) async {
+  Future<bool> _enterExistingAccount(
+    User user, {
+    bool reviewOnly = false,
+  }) async {
     final profile = await FirebaseFirestore.instance
         .collection('users')
         .doc(user.uid)
         .get();
     final schoolId = profile.data()?['schoolId'] as String?;
-    if (schoolId == null || !mounted) return false;
-    var school = demoSchools.where((item) => item.id == schoolId).firstOrNull;
-    if (school == null) {
-      final registered = await _registry?.getApprovedSchool(schoolId);
-      if (registered == null) return false;
-      school = _schoolFromRegistry(registered);
+    if (schoolId == null || _demoSchoolIds.contains(schoolId) || !mounted) {
+      return false;
     }
+    final registered = await _registry?.getApprovedSchool(schoolId);
+    if (registered == null || (reviewOnly && !registered.isReviewSchool)) {
+      return false;
+    }
+    final school = _schoolFromRegistry(registered);
     if (!mounted || FirebaseAuth.instance.currentUser?.uid != user.uid) {
       return false;
     }
@@ -267,49 +320,18 @@ class _CompassAppState extends State<CompassApp> {
     return true;
   }
 
-  Future<User?> _googleUser() async {
-    final provider = GoogleAuthProvider();
-    final auth = FirebaseAuth.instance;
-    final credential = kIsWeb
-        ? await auth.signInWithPopup(provider)
-        : await auth.signInWithProvider(provider);
-    return credential.user;
-  }
-
-  Future<void> _signInExisting(BuildContext context) async {
-    final auth = FirebaseAuth.instance;
-    Future<void> enter(User? user) async {
-      if (user != null && await _enterExistingAccount(user)) return;
-      throw const AccountException(
-        'This account has no school profile. Find your school to join.',
-      );
-    }
-
-    await openExistingAccountSignIn(
-      context,
-      onPassword: (email, password) async =>
-          enter(await signInToCompassWithPassword(auth, email, password)),
-      onPasswordReset: (email) => sendCompassPasswordReset(auth, email),
-      onGoogle: allowsGoogleSignIn
-          ? () async => enter(await _googleUser())
-          : null,
-    );
-  }
-
   Future<void> _registerSchool(BuildContext context) async {
     final auth = FirebaseAuth.instance;
-    if (!allowsGoogleSignIn && auth.currentUser?.emailVerified != true) {
+    final needsSignIn = auth.currentUser?.emailVerified != true;
+    if (needsSignIn) {
       final verified = await openExistingAccountSignIn(
         context,
         onPassword: (email, password) async {
           await signInToCompassWithPassword(auth, email, password);
           await verifyCompassEmail(auth);
         },
-        onCreate: (email, password) => createCompassPasswordAccount(
-          auth,
-          email,
-          password,
-        ),
+        onCreate: (email, password) =>
+            createCompassPasswordAccount(auth, email, password),
         onPasswordReset: (email) => sendCompassPasswordReset(auth, email),
         onVerify: () async => verifyCompassEmail(auth),
         onResendVerification: () => resendCompassVerification(auth),
@@ -317,38 +339,35 @@ class _CompassAppState extends State<CompassApp> {
       );
       if (!verified || !context.mounted) return;
     }
-    final repository = FirebaseSchoolRegistrationRepository(
-      firestore: FirebaseFirestore.instance,
-      auth: auth,
-    );
+    final user = auth.currentUser;
+    if (user == null) return;
+    // Review credentials belong to an isolated, unlisted school.
+    if (needsSignIn && _account == null) {
+      final entered = await _enterExistingAccount(user, reviewOnly: true);
+      if (!context.mounted) return;
+      if (entered) {
+        Navigator.of(context).popUntil((route) => route.isFirst);
+        return;
+      }
+    }
+    final repository = _registration;
+    final canReview = await repository.canReviewApplications();
+    if (!context.mounted || auth.currentUser?.uid != user.uid) return;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (registrationContext) => SchoolRegistrationPage(
-          initialContactEmail: allowsGoogleSignIn
-              ? null
-              : auth.currentUser?.email,
-          accountActions: _unlinkedAccountActions(registrationContext),
-          loadApplication: () async {
-            if (auth.currentUser == null) return null;
-            return repository.loadMyApplication();
-          },
-          submit: (draft) async {
-            if (allowsGoogleSignIn) {
-              final user = auth.currentUser;
-              final token = await user?.getIdTokenResult();
-              if (user == null ||
-                  !user.emailVerified ||
-                  token?.signInProvider != 'google.com') {
-                await _googleUser();
-              }
-            } else if (auth.currentUser?.email?.toLowerCase() !=
-                draft.contactEmail) {
-              throw const SchoolRegistrationException(
-                'Your school contact email must match your Compass account email.',
-              );
-            }
-            return repository.submitApplication(draft);
-          },
+        builder: (applicationContext) => SchoolRegistrationPage(
+          verifiedApplicantEmail: user.email,
+          accountActions: _unlinkedAccountActions(applicationContext),
+          loadApplication: repository.loadMyApplication,
+          submit: repository.submitApplication,
+          onReviewApplications: canReview
+              ? () => Navigator.of(applicationContext).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) =>
+                        SchoolApplicationsPage(repository: repository),
+                  ),
+                )
+              : null,
         ),
       ),
     );
@@ -363,9 +382,16 @@ class _CompassAppState extends State<CompassApp> {
           ? const SizedBox.shrink()
           : AccountDeletionButton(
               onRequested: (receipt) async {
-                await _rememberDeletionReceipt(receipt);
-                await auth.signOut();
-                if (routeContext.mounted) Navigator.of(routeContext).pop();
+                if (auth.currentUser?.uid == _account?.uid &&
+                    _account != null) {
+                  await _finishDeletionRequest(receipt);
+                } else {
+                  await _rememberDeletionReceipt(receipt);
+                  await auth.signOut();
+                }
+                if (routeContext.mounted) {
+                  Navigator.of(routeContext).popUntil((route) => route.isFirst);
+                }
               },
             ),
     );
@@ -465,7 +491,7 @@ class _CompassAppState extends State<CompassApp> {
   }
 
   Future<void> _logout() async {
-    if (FirebaseBootstrap.isReady) {
+    if (_firebaseEnabled) {
       await FirebaseAuth.instance.signOut();
     }
     await _remote?.dispose();
@@ -509,7 +535,7 @@ class _CompassAppState extends State<CompassApp> {
   Future<void> _bindRemote(DemoSchool school, LocalAccount account) async {
     final uid = account.uid;
     await _remote?.dispose();
-    if (!FirebaseBootstrap.isReady || uid == null) {
+    if (!_firebaseEnabled || uid == null) {
       _remote = null;
       return;
     }
@@ -606,14 +632,21 @@ class _CompassAppState extends State<CompassApp> {
     try {
       final school = await Navigator.of(context).push<DemoSchool>(
         MaterialPageRoute(
-          builder: (_) => _SchoolPicker(
+          builder: (pickerContext) => _SchoolPicker(
             loadSchools: _loadSchools,
-            production: _registry != null || !isFlutterTest,
+            production: !_demoActive,
+            onRegister: _firebaseEnabled
+                ? () => _registerSchool(pickerContext)
+                : null,
           ),
         ),
       );
-      if (!mounted || school == null) return;
-      if (!context.mounted) return;
+      if (!mounted || school == null || !context.mounted) return;
+      if (_school?.id == school.id && _account != null) return;
+      if (_firebaseEnabled && _account != null) {
+        await _logout();
+        if (!context.mounted) return;
+      }
       _initializeSchool(school);
       final existing = _accountsBySchool[school.id]!.find(
         _stored['compass.preview.${school.id}.session'] as String? ?? '',
@@ -625,7 +658,7 @@ class _CompassAppState extends State<CompassApp> {
               builder: (authContext) => SchoolAuthPage(
                 school: school,
                 accounts: _accountsBySchool[school.id]!,
-                pendingAccountActions: FirebaseBootstrap.isReady
+                pendingAccountActions: _firebaseEnabled
                     ? _unlinkedAccountActions(authContext)
                     : null,
               ),
@@ -647,9 +680,11 @@ class _CompassAppState extends State<CompassApp> {
   }
 
   Future<List<DemoSchool>> _loadSchools() async {
+    if (widget.demoBuild) return _demoActive ? demoSchools : const [];
     final registry = _registry;
-    if (registry == null) return isFlutterTest ? demoSchools : const [];
+    if (registry == null) return const [];
     return (await registry.listApprovedSchools())
+        .where((school) => !_demoSchoolIds.contains(school.id))
         .map(_schoolFromRegistry)
         .toList();
   }
@@ -842,7 +877,7 @@ class _CompassAppState extends State<CompassApp> {
               if (school == null || account == null) {
                 final receipt = _stored[deletionReceiptKey] as String?;
                 return CompassWelcome(
-                  deletionStatus: FirebaseBootstrap.isReady && receipt != null
+                  deletionStatus: _firebaseEnabled && receipt != null
                       ? DeletionStatus(
                           key: ValueKey(receipt),
                           receipt: receipt,
@@ -850,11 +885,8 @@ class _CompassAppState extends State<CompassApp> {
                         )
                       : null,
                   onFindSchool: () => _chooseSchool(context),
-                  onRegisterSchool: FirebaseBootstrap.isReady
-                      ? () => _registerSchool(context)
-                      : null,
-                  onSignIn: FirebaseBootstrap.isReady
-                      ? () => _signInExisting(context)
+                  onActivateDemo: widget.demoBuild && !_demoActive
+                      ? () => _activateDemo(context)
                       : null,
                 );
               }
@@ -867,6 +899,12 @@ class _CompassAppState extends State<CompassApp> {
                   themeMode: _themeMode,
                   onChangeTheme: _setTheme,
                   onLogout: _logout,
+                  schoolSignInSettings: _remote == null
+                      ? null
+                      : (_) => SchoolSignInSettings(
+                          repository: _registration,
+                          schoolId: school.id,
+                        ),
                   onRequestDeletion: _remote == null
                       ? null
                       : _finishDeletionRequest,
@@ -897,9 +935,14 @@ class _CompassAppState extends State<CompassApp> {
 }
 
 class _SchoolPicker extends StatefulWidget {
-  const _SchoolPicker({required this.loadSchools, required this.production});
+  const _SchoolPicker({
+    required this.loadSchools,
+    required this.production,
+    this.onRegister,
+  });
   final Future<List<DemoSchool>> Function() loadSchools;
   final bool production;
+  final Future<void> Function()? onRegister;
   @override
   State<_SchoolPicker> createState() => _SchoolPickerState();
 }
@@ -925,8 +968,7 @@ class _SchoolPickerState extends State<_SchoolPicker> {
               children: [
                 const Text('Could not load schools.'),
                 TextButton(
-                  onPressed: () =>
-                      setState(() => _schools = widget.loadSchools()),
+                  onPressed: _refreshSchools,
                   child: const Text('Try again'),
                 ),
               ],
@@ -937,6 +979,23 @@ class _SchoolPickerState extends State<_SchoolPicker> {
       ),
     ),
   );
+
+  void _refreshSchools() {
+    setState(() {
+      _schools = widget.loadSchools();
+    });
+  }
+
+  Future<void> _register() async {
+    try {
+      await widget.onRegister!();
+      if (mounted) _refreshSchools();
+    } catch (_) {
+      if (mounted) {
+        showAppError(context, 'Could not open school registration.');
+      }
+    }
+  }
 
   Widget _catalog(BuildContext context, List<DemoSchool> schools) {
     final results =
@@ -996,6 +1055,19 @@ class _SchoolPickerState extends State<_SchoolPicker> {
             ),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => Navigator.pop(context, results[i]),
+          ),
+        ],
+        if (widget.production) ...[
+          const SizedBox(height: 32),
+          const Divider(),
+          const SizedBox(height: 12),
+          const Text('Contact your school admin to register your school.'),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              onPressed: widget.onRegister == null ? null : _register,
+              child: const Text('Register'),
+            ),
           ),
         ],
       ],

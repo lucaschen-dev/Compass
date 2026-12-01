@@ -1,7 +1,9 @@
 import Cocoa
 import FlutterMacOS
 
-class MainFlutterWindow: NSWindow {
+class MainFlutterWindow: NSWindow, NSWindowDelegate {
+  private var enteringOrUsingFullScreen = false
+
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     let windowFrame = self.frame
@@ -21,6 +23,72 @@ class MainFlutterWindow: NSWindow {
     RegisterGeneratedPlugins(registry: flutterViewController)
 
     super.awakeFromNib()
+
+    delegate = self
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(displayChanged(_:)),
+      name: NSApplication.didChangeScreenParametersNotification,
+      object: NSApp
+    )
+    updateWindowedSizeLimits()
+  }
+
+  @objc private func displayChanged(_ notification: Notification) {
+    updateWindowedSizeLimits()
+  }
+
+  func windowDidChangeScreen(_ notification: Notification) {
+    updateWindowedSizeLimits()
+  }
+
+  func windowWillEnterFullScreen(_ notification: Notification) {
+    enteringOrUsingFullScreen = true
+    contentMaxSize = maxFullScreenContentSize
+  }
+
+  func windowDidExitFullScreen(_ notification: Notification) {
+    restoreWindowedSizeLimits()
+  }
+
+  func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+    restoreWindowedSizeLimits()
+  }
+
+  private func restoreWindowedSizeLimits() {
+    enteringOrUsingFullScreen = false
+    updateWindowedSizeLimits()
+  }
+
+  private func updateWindowedSizeLimits() {
+    guard !enteringOrUsingFullScreen, !styleMask.contains(.fullScreen) else { return }
+    let display = screen ?? NSScreen.main
+    let standardMaximum = NSSize(width: 1200, height: 820)
+    let maximum = display.map { screen in
+      let available = screen.visibleFrame.size
+      return NSSize(
+        width: min(standardMaximum.width, floor(available.width * 0.9)),
+        height: min(standardMaximum.height, floor(available.height * 0.9))
+      )
+    } ?? standardMaximum
+    let minimum = NSSize(width: min(760, maximum.width), height: min(560, maximum.height))
+    // AppKit can consult the normal content maximum while deciding the full-screen size.
+    maxFullScreenContentSize = NSSize(
+      width: CGFloat(Float.greatestFiniteMagnitude),
+      height: CGFloat(Float.greatestFiniteMagnitude)
+    )
+    contentMaxSize = maximum
+    contentMinSize = minimum
+
+    let current = contentRect(forFrameRect: frame).size
+    let fitted = NSSize(
+      width: min(maximum.width, max(minimum.width, current.width)),
+      height: min(maximum.height, max(minimum.height, current.height))
+    )
+    if fitted != current {
+      setContentSize(fitted)
+      setFrame(constrainFrameRect(frame, to: display), display: true)
+    }
   }
 
   override func sendEvent(_ event: NSEvent) {

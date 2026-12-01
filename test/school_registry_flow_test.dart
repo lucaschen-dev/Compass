@@ -20,6 +20,11 @@ void main() {
           saved: const {},
           schoolRegistry: const _TestRegistry([
             RegisteredSchool(
+              id: 'alderline',
+              name: 'Alderline',
+              emailDomain: 'alderline.example',
+            ),
+            RegisteredSchool(
               id: 'harbor',
               name: 'Harbor High School',
               emailDomain: 'harbor.edu',
@@ -27,11 +32,22 @@ void main() {
           ]),
         ),
       );
+      expect(find.text('Register'), findsNothing);
+      expect(find.text('Sign in'), findsNothing);
       await tester.tap(find.text('Find Your School'));
       await tester.pumpAndSettle();
       expect(find.text('Harbor High School'), findsOneWidget);
       expect(find.text('Alderline'), findsNothing);
       expect(find.text('Cedarbrook'), findsNothing);
+      expect(find.text('Register'), findsOneWidget);
+      expect(
+        find.text('Contact your school admin to register your school.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Harbor High School'));
+      await tester.pumpAndSettle();
+      expect(find.text('Welcome back'), findsOneWidget);
+      expect(find.text('@harbor.edu'), findsOneWidget);
     },
   );
 
@@ -41,7 +57,10 @@ void main() {
     await tester.pumpWidget(
       CompassApp(
         preferences: SharedPreferencesAsync(),
-        saved: const {},
+        saved: const {
+          'compass.preview.selectedSchool': 'alderline',
+          'compass.preview.alderline.session': 'alex@alderline.example',
+        },
         schoolRegistry: const _TestRegistry([]),
       ),
     );

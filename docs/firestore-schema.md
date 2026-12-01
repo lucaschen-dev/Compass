@@ -68,11 +68,13 @@ Shared posts and replies can include an `authorName` snapshot. Firestore verifie
 
 ## School applications and discovery
 
-`schoolApplications/{uid}` stores the applicant’s name, role, verified Google sign-in email, school contact email and domain, school name, location, requested color, review status, and submission time. A Firebase user with a verified Google email can create their own pending application once and read its status. A reviewer verifies the applicant’s authority with the school before changing the status.
+`schoolApplications/{uid}` stores the applicant's verified account email, school contact and registration details, WebCal confirmation, a PNG or JPEG logo, catalogue metadata, review status, and timestamps. The attached PDF lives in numbered documents under `catalogueChunks`. A verified applicant submits a pending application and its PDF in one batch. The applicant and granted platform reviewers can retrieve the private application and its attachments.
 
-`schoolRegistry/{schoolId}` holds public discovery data for approved schools. Only an administrator or trusted service can publish a registry entry. Store only the public fields `name`, `emailDomain`, `location`, `color`, and `status`. Use a lowercase school ID with letters, digits, or hyphens, a lowercase institutional email domain, and a color in `#RRGGBB` form.
+`platformAdmins/{uid}` stores a verified account's exact normalized email. Client writes to this collection are denied. An administrator with trusted Admin SDK credentials grants the role. To review applications, the current verified account's UID and email must match the grant.
 
-New accounts require a verified email at the approved school’s exact domain. An account’s school ID is fixed after creation. Existing Alderline and Cedarbrook accounts retain access to their signed-in school data. Those schools are retired from discovery and do not accept new accounts.
+`schoolRegistry/{schoolId}` stores public discovery data for approved schools. The registry includes the school name, email domain, location, theme color, logo, review status, and Google login setting. `schoolDomains/{domain}` reserves each approved school domain. Private `schoolAdministration/{schoolId}` assigns one to three distinct emails at the exact school domain. Approval writes all three documents and updates the pending application in a single transaction. A verified assigned administrator with an established profile can change their school's Google login setting.
+
+New accounts require a verified email at the approved school's exact domain. An account's school ID is fixed after creation. Google authentication is allowed on an approved school when its setting is enabled. Alderline and Cedarbrook are local schools in the internal demo build. Production builds exclude them from school discovery and sign-in while retaining the historical Firebase records.
 
 ## Verify Firestore rules locally
 

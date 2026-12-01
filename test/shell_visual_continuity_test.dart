@@ -40,7 +40,7 @@ void main() {
           final prefs = SharedPreferencesAsync();
           await seedSession(prefs, demoSchools.first);
           await prefs.setString('compass.preview.theme', brightness.name);
-          await app.main();
+          await app.runCompass(demoBuild: true, startInDemo: true);
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 1850));
           final before = tester.getRect(compassText());

@@ -21,6 +21,7 @@ class CommunityProfilePage extends StatefulWidget {
     this.cloudBacked = false,
     this.onOpenFriends,
     this.onRequestDeletion,
+    this.schoolSignInSettings,
   });
   final CommunityController c;
   final String email;
@@ -31,6 +32,7 @@ class CommunityProfilePage extends StatefulWidget {
   final bool cloudBacked;
   final VoidCallback? onOpenFriends;
   final Future<void> Function(String receipt)? onRequestDeletion;
+  final WidgetBuilder? schoolSignInSettings;
   @override
   State<CommunityProfilePage> createState() => _CommunityProfilePageState();
 }
@@ -221,6 +223,7 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
                     community: widget.c,
                     cloudBacked: widget.cloudBacked,
                     onRequestDeletion: widget.onRequestDeletion,
+                    schoolSignInSettings: widget.schoolSignInSettings,
                   ),
                 ),
               ),
@@ -347,6 +350,7 @@ class _SettingsPage extends StatefulWidget {
     required this.community,
     required this.cloudBacked,
     this.onRequestDeletion,
+    this.schoolSignInSettings,
   });
   final DemoSchool school;
   final String email;
@@ -357,6 +361,7 @@ class _SettingsPage extends StatefulWidget {
   final CommunityController community;
   final bool cloudBacked;
   final Future<void> Function(String receipt)? onRequestDeletion;
+  final WidgetBuilder? schoolSignInSettings;
   @override
   State<_SettingsPage> createState() => _SettingsPageState();
 }
@@ -441,6 +446,7 @@ class _SettingsPageState extends State<_SettingsPage> {
           ),
         ),
         const Divider(),
+        ?widget.schoolSignInSettings?.call(context),
         const CompassPolicyLinks(),
         const SizedBox(height: 28),
         TextButton(

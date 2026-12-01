@@ -2,6 +2,21 @@
   "indexes": [],
   "fieldOverrides": [
     {
+      "collectionGroup": "catalogueChunks",
+      "fieldPath": "bytes",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "schoolApplications",
+      "fieldPath": "logo",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "schoolRegistry",
+      "fieldPath": "logo",
+      "indexes": []
+    },
+    {
       "collectionGroup": "blocked",
       "fieldPath": "targetUid",
       "indexes": [

@@ -1,23 +1,79 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'app_ui.dart';
 import 'compass_backdrop.dart';
 import 'compass_policy_links.dart';
 
-class CompassWelcome extends StatelessWidget {
+class CompassWelcome extends StatefulWidget {
   const CompassWelcome({
     super.key,
     required this.onFindSchool,
-    this.onRegisterSchool,
-    this.onSignIn,
+    this.onActivateDemo,
     this.deletionStatus,
-    this.appearanceAction = const SizedBox.shrink(),
   });
+
   final VoidCallback onFindSchool;
-  final VoidCallback? onRegisterSchool;
-  final VoidCallback? onSignIn;
-  final Widget appearanceAction;
+  final VoidCallback? onActivateDemo;
   final Widget? deletionStatus;
+
+  @override
+  State<CompassWelcome> createState() => _CompassWelcomeState();
+}
+
+class _CompassWelcomeState extends State<CompassWelcome> {
+  Timer? _hold;
+  int? _heldPointer;
+  Offset? _heldPosition;
+
+  void _cancelHold() {
+    _hold?.cancel();
+    _hold = null;
+    _heldPointer = null;
+    _heldPosition = null;
+  }
+
+  @override
+  void dispose() {
+    _cancelHold();
+    super.dispose();
+  }
+
+  Widget _wordmark() {
+    const mark = CompassWordmark(size: 26);
+    if (widget.onActivateDemo == null) return mark;
+    return Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: (event) {
+        if (_heldPointer != null) {
+          _cancelHold();
+          return;
+        }
+        if (event.buttons != 1) return;
+        _heldPointer = event.pointer;
+        _heldPosition = event.position;
+        _hold = Timer(const Duration(seconds: 10), () {
+          _cancelHold();
+          if (mounted) widget.onActivateDemo?.call();
+        });
+      },
+      onPointerMove: (event) {
+        if (event.pointer == _heldPointer &&
+            (event.position - _heldPosition!).distance > 18) {
+          _cancelHold();
+        }
+      },
+      onPointerUp: (event) {
+        if (event.pointer == _heldPointer) _cancelHold();
+      },
+      onPointerCancel: (event) {
+        if (event.pointer == _heldPointer) _cancelHold();
+      },
+      child: mark,
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     body: CompassBackdrop(
@@ -36,40 +92,18 @@ class CompassWelcome extends StatelessWidget {
                   ),
                   child: Column(
                     children: [
-                      const Center(child: CompassWordmark(size: 26)),
+                      Center(child: _wordmark()),
                       const SizedBox(height: 24),
                       const Spacer(),
                       SizedBox(
                         width: 320,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            FilledButton(
-                              onPressed: onFindSchool,
-                              child: const Text('Find Your School'),
-                            ),
-                            if (onRegisterSchool != null) ...[
-                              const SizedBox(height: 8),
-                              TextButton(
-                                onPressed: onRegisterSchool,
-                                child: const Text('Register'),
-                              ),
-                            ],
-                            if (onSignIn != null)
-                              TextButton(
-                                onPressed: onSignIn,
-                                style: TextButton.styleFrom(
-                                  foregroundColor: Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant,
-                                ),
-                                child: const Text('Sign in'),
-                              ),
-                          ],
+                        child: FilledButton(
+                          onPressed: widget.onFindSchool,
+                          child: const Text('Find Your School'),
                         ),
                       ),
                       const Spacer(),
-                      ?deletionStatus,
+                      ?widget.deletionStatus,
                       const CompassPolicyLinks(),
                     ],
                   ),

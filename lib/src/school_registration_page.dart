@@ -1,8 +1,14 @@
+import 'dart:convert';
+
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'app_ui.dart';
+import 'campus_photo_media.dart';
 import 'data/school_registry.dart';
+
+typedef SchoolCatalogueFile = ({String name, Uint8List bytes});
 
 class SchoolRegistrationPage extends StatefulWidget {
   const SchoolRegistrationPage({
@@ -10,13 +16,21 @@ class SchoolRegistrationPage extends StatefulWidget {
     required this.loadApplication,
     required this.submit,
     this.initialContactEmail,
+    this.verifiedApplicantEmail,
     this.accountActions,
+    this.onReviewApplications,
+    this.pickLogo = _pickLogoFile,
+    this.pickCatalogue = _pickCatalogueFile,
   });
 
   final Future<SchoolApplication?> Function() loadApplication;
   final Future<void> Function(SchoolApplicationDraft) submit;
   final String? initialContactEmail;
+  final String? verifiedApplicantEmail;
   final Widget? accountActions;
+  final VoidCallback? onReviewApplications;
+  final Future<Uint8List?> Function() pickLogo;
+  final Future<SchoolCatalogueFile?> Function() pickCatalogue;
 
   @override
   State<SchoolRegistrationPage> createState() => _SchoolRegistrationPageState();
@@ -35,10 +49,16 @@ class _SchoolRegistrationPageState extends State<SchoolRegistrationPage> {
   final _domain = TextEditingController();
   final _applicantName = TextEditingController();
   final _role = TextEditingController();
+  final _contactName = TextEditingController();
   final _contact = TextEditingController();
   final _color = TextEditingController();
   late Future<SchoolApplication?> _application;
   String? _submittedSchool;
+  Uint8List? _logo;
+  SchoolCatalogueFile? _catalogue;
+  bool _webcalConfirmed = false;
+  String? _requirementsError;
+  bool _pickingAttachment = false;
   bool _submitting = false;
 
   @override
@@ -55,6 +75,7 @@ class _SchoolRegistrationPageState extends State<SchoolRegistrationPage> {
     _domain.dispose();
     _applicantName.dispose();
     _role.dispose();
+    _contactName.dispose();
     _contact.dispose();
     _color.dispose();
     super.dispose();
@@ -94,16 +115,37 @@ class _SchoolRegistrationPageState extends State<SchoolRegistrationPage> {
   }
 
   Future<void> _submit() async {
-    if (_submitting || _formKey.currentState?.validate() != true) return;
+    if (_submitting || _pickingAttachment) return;
+    final valid = _formKey.currentState?.validate() == true;
+    final logo = _logo;
+    final catalogue = _catalogue;
+    final errors = [
+      if (!valid) 'Check the highlighted fields.',
+      if (!_webcalConfirmed) 'Confirm that your school uses WebCal.',
+      if (logo == null) 'Attach a school logo.',
+      if (catalogue == null) 'Attach a course catalogue PDF.',
+    ];
+    setState(
+      () => _requirementsError = errors.isEmpty ? null : errors.join(' '),
+    );
+    if (!valid || !_webcalConfirmed || logo == null || catalogue == null) {
+      return;
+    }
     FocusScope.of(context).unfocus();
     final draft = SchoolApplicationDraft(
       schoolName: _schoolName.text.trim(),
       applicantName: _applicantName.text.trim(),
       applicantRole: _role.text.trim(),
+      contactName: _contactName.text.trim(),
       contactEmail: _contact.text.trim().toLowerCase(),
       emailDomain: _domain.text.trim().toLowerCase(),
       location: _location.text.trim(),
       color: _normalizedColor(_color.text),
+      webcalConfirmed: _webcalConfirmed,
+      logoBytes: logo,
+      logoMimeType: 'image/png',
+      catalogueBytes: catalogue.bytes,
+      catalogueName: catalogue.name,
     );
     setState(() => _submitting = true);
     try {
@@ -117,7 +159,9 @@ class _SchoolRegistrationPageState extends State<SchoolRegistrationPage> {
         // Preserve the submission error when status cannot be refreshed.
       }
       if (mounted && existing != null) {
-        setState(() => _application = Future.value(existing));
+        setState(() {
+          _application = Future.value(existing);
+        });
       } else if (mounted) {
         showAppError(context, error.message);
       }
@@ -125,6 +169,29 @@ class _SchoolRegistrationPageState extends State<SchoolRegistrationPage> {
       if (mounted) showAppError(context, 'Could not submit. Please try again.');
     } finally {
       if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  Future<void> _pickAttachment<T>(
+    Future<T?> Function() pick,
+    void Function(T) store,
+  ) async {
+    if (_pickingAttachment || _submitting) return;
+    setState(() => _pickingAttachment = true);
+    try {
+      final file = await pick();
+      if (mounted && file != null) {
+        setState(() {
+          store(file);
+          _requirementsError = null;
+        });
+      }
+    } on SchoolRegistrationException catch (error) {
+      if (mounted) showAppError(context, error.message);
+    } catch (_) {
+      if (mounted) showAppError(context, 'Could not open the file.');
+    } finally {
+      if (mounted) setState(() => _pickingAttachment = false);
     }
   }
 
@@ -137,17 +204,15 @@ class _SchoolRegistrationPageState extends State<SchoolRegistrationPage> {
     TextInputType? keyboardType,
     TextCapitalization capitalization = TextCapitalization.words,
     Widget? suffix,
-    bool last = false,
   }) => TextFormField(
     controller: controller,
     enabled: !_submitting,
     textCapitalization: capitalization,
-    textInputAction: last ? TextInputAction.done : TextInputAction.next,
+    textInputAction: TextInputAction.next,
     keyboardType: keyboardType,
     autocorrect: keyboardType != TextInputType.emailAddress,
     inputFormatters: [LengthLimitingTextInputFormatter(limit)],
     validator: validator,
-    onFieldSubmitted: last ? (_) => _submit() : null,
     decoration: InputDecoration(
       labelText: label,
       hintText: hint,
@@ -194,9 +259,22 @@ class _SchoolRegistrationPageState extends State<SchoolRegistrationPage> {
         const SizedBox(height: 24),
         Align(
           alignment: AlignmentDirectional.centerStart,
-          child: FilledButton(
-            onPressed: () => Navigator.maybePop(context),
-            child: const Text('Done'),
+          child: Wrap(
+            spacing: 12,
+            children: [
+              FilledButton(
+                onPressed: () => Navigator.maybePop(context),
+                child: const Text('Done'),
+              ),
+              if (status == SchoolApplicationStatus.pending)
+                TextButton(
+                  onPressed: () => setState(() {
+                    _submittedSchool = null;
+                    _application = widget.loadApplication();
+                  }),
+                  child: const Text('Refresh status'),
+                ),
+            ],
           ),
         ),
         ?widget.accountActions,
@@ -228,15 +306,48 @@ class _SchoolRegistrationPageState extends State<SchoolRegistrationPage> {
     },
   );
 
+  Widget _attachment({
+    required String label,
+    required String? fileName,
+    required IconData icon,
+    required VoidCallback onPressed,
+  }) => ListTile(
+    dense: false,
+    contentPadding: EdgeInsets.zero,
+    leading: Icon(icon),
+    title: Text(label),
+    subtitle: fileName == null
+        ? null
+        : Text(fileName, maxLines: 1, overflow: TextOverflow.ellipsis),
+    trailing: TextButton(
+      onPressed: _pickingAttachment || _submitting ? null : onPressed,
+      child: Text(fileName == null ? 'Choose' : 'Replace'),
+    ),
+  );
+
   Widget _form() => Form(
     key: _formKey,
     child: ContentColumn(
       maxWidth: 540,
       children: [
+        if (widget.verifiedApplicantEmail case final email?) ...[
+          InputDecorator(
+            decoration: const InputDecoration(labelText: 'Your verified email'),
+            child: Text(email, overflow: TextOverflow.ellipsis),
+          ),
+          const SizedBox(height: 14),
+        ],
         _field(
           controller: _schoolName,
           label: 'School name',
           limit: 120,
+          validator: _required,
+        ),
+        const SizedBox(height: 14),
+        _field(
+          controller: _contactName,
+          label: 'School contact name',
+          limit: 80,
           validator: _required,
         ),
         const SizedBox(height: 14),
@@ -287,11 +398,67 @@ class _SchoolRegistrationPageState extends State<SchoolRegistrationPage> {
           label: 'Your role at the school',
           limit: 80,
           validator: _required,
-          last: true,
         ),
+        const SizedBox(height: 12),
+        CheckboxListTile(
+          value: _webcalConfirmed,
+          contentPadding: EdgeInsets.zero,
+          controlAffinity: ListTileControlAffinity.leading,
+          onChanged: _submitting
+              ? null
+              : (confirmed) => setState(() {
+                  _webcalConfirmed = confirmed ?? false;
+                  _requirementsError = null;
+                }),
+          title: const Text('Our school uses WebCal for scheduling'),
+        ),
+        _attachment(
+          label: 'School logo',
+          fileName: _logo == null ? null : 'Logo attached',
+          icon: Icons.image_outlined,
+          onPressed: () =>
+              _pickAttachment(widget.pickLogo, (file) => _logo = file),
+        ),
+        if (_logo case final logo?)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.surfaceContainerHigh,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(6),
+                child: Image.memory(
+                  logo,
+                  width: 44,
+                  height: 44,
+                  fit: BoxFit.contain,
+                  excludeFromSemantics: true,
+                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                ),
+              ),
+            ),
+          ),
+        _attachment(
+          label: 'Course catalogue PDF',
+          fileName: _catalogue?.name,
+          icon: Icons.picture_as_pdf_outlined,
+          onPressed: () => _pickAttachment(
+            widget.pickCatalogue,
+            (file) => _catalogue = file,
+          ),
+        ),
+        if (_requirementsError case final error?) ...[
+          const SizedBox(height: 8),
+          Text(
+            error,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        ],
         const SizedBox(height: 24),
         FilledButton(
-          onPressed: _submitting ? null : _submit,
+          onPressed: _submitting || _pickingAttachment ? null : _submit,
           child: _submitting
               ? const SizedBox.square(
                   dimension: 18,
@@ -311,7 +478,16 @@ class _SchoolRegistrationPageState extends State<SchoolRegistrationPage> {
   Widget build(BuildContext context) {
     final submittedSchool = _submittedSchool;
     return Scaffold(
-      appBar: AppBar(title: const Text('Register a school')),
+      appBar: AppBar(
+        title: const Text('Register a school'),
+        actions: [
+          if (widget.onReviewApplications != null)
+            TextButton(
+              onPressed: widget.onReviewApplications,
+              child: const Text('Applications'),
+            ),
+        ],
+      ),
       body: SafeArea(
         top: false,
         child: submittedSchool != null
@@ -328,9 +504,9 @@ class _SchoolRegistrationPageState extends State<SchoolRegistrationPage> {
                       children: [
                         const Text('Could not load your application.'),
                         TextButton(
-                          onPressed: () => setState(
-                            () => _application = widget.loadApplication(),
-                          ),
+                          onPressed: () => setState(() {
+                            _application = widget.loadApplication();
+                          }),
                           child: const Text('Try again'),
                         ),
                       ],
@@ -348,4 +524,52 @@ class _SchoolRegistrationPageState extends State<SchoolRegistrationPage> {
       ),
     );
   }
+}
+
+Future<Uint8List?> _pickLogoFile() async {
+  final file = await openFile(
+    acceptedTypeGroups: const [
+      XTypeGroup(
+        label: 'School logo',
+        extensions: ['jpg', 'jpeg', 'png', 'webp'],
+        mimeTypes: ['image/jpeg', 'image/png', 'image/webp'],
+        uniformTypeIdentifiers: ['public.image'],
+      ),
+    ],
+  );
+  if (file == null) return null;
+  if (await file.length() > 8 * 1024 * 1024) {
+    throw const SchoolRegistrationException('Choose a logo smaller than 8 MB.');
+  }
+  try {
+    return base64Decode(await encodeGalleryPhoto(await file.readAsBytes()));
+  } catch (_) {
+    throw const SchoolRegistrationException(
+      'Choose a valid PNG, JPEG, or WebP logo.',
+    );
+  }
+}
+
+Future<SchoolCatalogueFile?> _pickCatalogueFile() async {
+  final file = await openFile(
+    acceptedTypeGroups: const [
+      XTypeGroup(
+        label: 'PDF',
+        extensions: ['pdf'],
+        mimeTypes: ['application/pdf'],
+        uniformTypeIdentifiers: ['com.adobe.pdf'],
+      ),
+    ],
+  );
+  if (file == null) return null;
+  if (await file.length() > schoolCatalogueMaxBytes) {
+    throw SchoolRegistrationException(
+      'Choose a course catalogue PDF of ${schoolCatalogueMaxBytes ~/ (1024 * 1024)} MiB or less.',
+    );
+  }
+  final bytes = await file.readAsBytes();
+  if (!isSchoolCataloguePdf(bytes)) {
+    throw const SchoolRegistrationException('Choose a valid PDF file.');
+  }
+  return (name: file.name, bytes: bytes);
 }

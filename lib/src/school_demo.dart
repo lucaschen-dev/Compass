@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'demo_activities.dart';
 
 class DemoPerson {
@@ -83,6 +85,8 @@ class DemoSchool {
     this.events = const [],
     this.emailDomain,
     this.brandColor,
+    this.logoBytes,
+    this.allowGoogleSignIn = false,
   });
 
   final String id;
@@ -101,6 +105,8 @@ class DemoSchool {
   final List<DemoActivity> events;
   final String? emailDomain;
   final int? brandColor;
+  final Uint8List? logoBytes;
+  final bool allowGoogleSignIn;
   bool get isRegistered => emailDomain != null;
 
   DemoPerson classmate(String id) =>

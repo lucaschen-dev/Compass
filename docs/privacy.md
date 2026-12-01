@@ -8,7 +8,7 @@ Compass is a school community app maintained by Lucas Chen. It helps members of 
 
 - **Account and school information.** Firebase Authentication handles your sign-in credentials, email verification and account ID. Compass stores your name, email address, grade and school membership. When you use Google sign-in where offered, Google provides your verified email and may provide your display name.
 - **Content and connections.** Compass stores the posts, photos, comments and messages you choose to share. It also stores friend requests, accepted friendships, blocks, reports, saved posts, interests and guide and graduation progress used to run the app.
-- **School registration.** When you apply to add a school, Compass stores your name, role, email, the representative's contact email and the school details for review.
+- **School registration.** When you apply to add a school, Compass stores your name, role and email, the school contact’s name and email, school details, a logo and a course catalogue PDF. The application and PDF are available to the applicant and authorized platform reviewers. Approved schools display their school details and logo in the school picker.
 - **Calendars and local settings.** Imported calendars, subscription links, appearance settings, and local-only profile photos and drafts stay in your browser or on your device. When you refresh a calendar subscription, Compass sends its URL to the provider. The web version sends it through the Compass calendar gateway to retrieve the feed. Compass does not store your private calendar link in Firebase.
 
 ## Who can see your information

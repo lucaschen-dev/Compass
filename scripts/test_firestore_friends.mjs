@@ -12,6 +12,7 @@ const {
   initializeTestEnvironment,
 } = require('@firebase/rules-unit-testing');
 const {
+  Bytes,
   collection,
   deleteDoc,
   deleteField,
@@ -148,7 +149,9 @@ const approvedSchool = {
 test('public school discovery returns only administrator-approved schools', async () => {
   await environment.withSecurityRulesDisabled(async (admin) => {
     const db = admin.firestore();
-    await setDoc(doc(db, 'schoolRegistry', 'example-high'), approvedSchool);
+    await setDoc(doc(db, 'schoolRegistry', 'example-high'), {
+      ...approvedSchool, allowGoogleSignIn: true,
+    });
     await setDoc(doc(db, 'schoolRegistry', 'pending-high'), {
       ...approvedSchool,
       status: 'pending',
@@ -169,77 +172,214 @@ test('public school discovery returns only administrator-approved schools', asyn
   ));
 });
 
-test('school applications remain private, verified, and pending until reviewed', async () => {
-  const applicantEmail = 'applicant@gmail.com';
-  const applicant = environment.authenticatedContext('applicant', {
-    email: applicantEmail,
-    email_verified: true,
-    firebase: { sign_in_provider: 'google.com' },
+const pdfChunkSize = 512 * 1024;
+const logo = Bytes.fromUint8Array(Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10));
+const applicantEmail = 'applicant@personal.example';
+const schoolAdminEmail = 'office@examplehigh.edu';
+
+function verifiedDb(uid, address, provider = 'password', verified = true) {
+  return environment.authenticatedContext(uid, {
+    email: address,
+    email_verified: verified,
+    firebase: { sign_in_provider: provider },
   }).firestore();
-  const unverified = environment.authenticatedContext('unverified', {
-    email: applicantEmail,
-    email_verified: false,
-    firebase: { sign_in_provider: 'google.com' },
-  }).firestore();
-  const password = environment.authenticatedContext('password', {
-    email: applicantEmail,
-    email_verified: true,
-    firebase: { sign_in_provider: 'password' },
-  }).firestore();
-  const schoolEmail = 'office@examplehigh.edu';
-  const schoolPassword = environment.authenticatedContext('schoolpassword', {
-    email: schoolEmail,
-    email_verified: true,
-    firebase: { sign_in_provider: 'password' },
-  }).firestore();
-  const unverifiedSchoolPassword = environment.authenticatedContext('unverifiedschoolpassword', {
-    email: schoolEmail,
-    email_verified: false,
-    firebase: { sign_in_provider: 'password' },
-  }).firestore();
-  const application = {
+}
+
+function applicationFixture(pdfSize = 6, overrides = {}) {
+  return {
     schoolName: approvedSchool.name,
     applicantName: 'Example Applicant',
-    applicantRole: 'School administrator',
+    applicantRole: 'Student',
     applicantEmail,
-    contactEmail: 'office@examplehigh.edu',
+    contactName: 'Example School Office',
+    contactEmail: schoolAdminEmail,
     emailDomain: approvedSchool.emailDomain,
     location: approvedSchool.location,
     color: approvedSchool.color,
     status: 'pending',
+    webcalConfirmed: true,
+    logo,
+    logoMimeType: 'image/png',
+    catalogueName: 'Courses.pdf',
+    catalogueBytesCount: pdfSize,
     submittedAt: serverTimestamp(),
+    ...overrides,
   };
-  const ref = doc(applicant, 'schoolApplications', 'applicant');
-  await assertSucceeds(getDoc(ref));
-  await assertFails(setDoc(doc(unverified, 'schoolApplications', 'unverified'), application));
-  await assertFails(setDoc(doc(password, 'schoolApplications', 'password'), application));
-  const passwordApplication = { ...application, applicantEmail: schoolEmail };
-  const passwordRef = doc(schoolPassword, 'schoolApplications', 'schoolpassword');
-  await assertFails(setDoc(passwordRef, { ...passwordApplication, contactEmail: 'different@examplehigh.edu' }));
-  await assertFails(setDoc(doc(unverifiedSchoolPassword, 'schoolApplications', 'unverifiedschoolpassword'), passwordApplication));
-  await assertSucceeds(setDoc(passwordRef, passwordApplication));
-  await assertFails(setDoc(doc(applicant, 'schoolApplications', 'other'), application));
-  await assertFails(setDoc(ref, { ...application, applicantEmail: 'someone@gmail.com' }));
-  await assertFails(setDoc(ref, { ...application, contactEmail: 'office@examplehigh.edu.invalid' }));
-  await assertFails(setDoc(ref, { ...application, status: 'approved' }));
-  await assertFails(setDoc(ref, { ...application, reviewEmailSent: true }));
-  await assertSucceeds(setDoc(ref, application));
-  await assertFails(setDoc(ref, application));
-  await assertFails(getDoc(doc(as(alice), 'schoolApplications', 'applicant')));
-  await assertFails(getDocs(collection(applicant, 'schoolApplications')));
-  await assertFails(updateDoc(ref, { status: 'approved' }));
+}
+
+function schoolApplicationUpload(db, uid, application) {
+  const ref = doc(db, 'schoolApplications', uid);
+  const batch = writeBatch(db);
+  batch.set(ref, application);
+  for (let offset = 0; offset < application.catalogueBytesCount; offset += pdfChunkSize) {
+    const index = offset / pdfChunkSize;
+    const bytes = Buffer.alloc(Math.min(pdfChunkSize, application.catalogueBytesCount - offset));
+    if (index === 0) bytes.write('%PDF-');
+    batch.set(doc(ref, 'catalogueChunks', String(index)), {
+      bytes: Bytes.fromUint8Array(bytes),
+      index,
+    });
+  }
+  return batch.commit();
+}
+
+function adminApproval(db, applicationId, schoolId, adminEmails, overrides = {}) {
+  const domain = approvedSchool.emailDomain;
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'schoolDomains', domain), { applicationId, schoolId });
+  batch.set(doc(db, 'schoolAdministration', schoolId), { emailDomain: domain, adminEmails });
+  batch.set(doc(db, 'schoolRegistry', schoolId), {
+    ...approvedSchool,
+    allowGoogleSignIn: false,
+    logo,
+    logoMimeType: 'image/png',
+    ...overrides,
+  });
+  batch.update(doc(db, 'schoolApplications', applicationId), {
+    status: 'approved',
+    schoolId,
+    reviewedAt: serverTimestamp(),
+    reviewedBy: 'reviewer',
+  });
+  return batch.commit();
+}
+
+async function grantReviewer() {
   await environment.withSecurityRulesDisabled(async (admin) => {
-    await updateDoc(doc(admin.firestore(), 'schoolApplications', 'applicant'), {
-      status: 'approved',
+    await setDoc(doc(admin.firestore(), 'platformAdmins', 'reviewer'), {
+      email: 'reviewer@example.com',
     });
   });
-  assert.equal((await assertSucceeds(getDoc(ref))).data().status, 'approved');
+}
+
+test('Spark PDF uploads are bounded, atomic and private to the applicant and verified reviewers', async () => {
+  const applicant = verifiedDb('applicant', applicantEmail);
+  const ref = doc(applicant, 'schoolApplications', 'applicant');
+  await assertSucceeds(getDoc(ref));
+  await assertFails(setDoc(ref, applicationFixture())); // Missing PDF chunk.
+  await assertFails(setDoc(doc(ref, 'catalogueChunks', '0'), {
+    bytes: Bytes.fromUint8Array(Uint8Array.of(37, 80, 68, 70, 45)),
+    index: 0,
+  }));
+  await assertFails(schoolApplicationUpload(
+    verifiedDb('unverified', applicantEmail, 'password', false),
+    'unverified',
+    applicationFixture(),
+  ));
+  await assertFails(schoolApplicationUpload(applicant, 'other', applicationFixture()));
+  await assertFails(schoolApplicationUpload(applicant, 'applicant',
+    applicationFixture(6, { applicantEmail: 'someone@example.com' }),
+  ));
+  await assertFails(schoolApplicationUpload(applicant, 'applicant',
+    applicationFixture(6, { contactEmail: 'office@examplehigh.edu.invalid' }),
+  ));
+  await assertFails(schoolApplicationUpload(applicant, 'applicant',
+    applicationFixture(6, { webcalConfirmed: false }),
+  ));
+  await assertFails(schoolApplicationUpload(applicant, 'applicant',
+    applicationFixture(6, { logo: Bytes.fromUint8Array(new Uint8Array(262145)) }),
+  ));
+  await assertFails(schoolApplicationUpload(applicant, 'applicant',
+    applicationFixture(6, { status: 'approved' }),
+  ));
+  await assertFails(schoolApplicationUpload(applicant, 'applicant',
+    applicationFixture(6, { catalogueName: 'folder/secret.pdf' }),
+  ));
+  await assertFails(schoolApplicationUpload(applicant, 'applicant',
+    applicationFixture(6 * 1024 * 1024 + 1),
+  ));
+  assert.equal((await getDoc(ref)).exists(), false);
+
+  await assertSucceeds(schoolApplicationUpload(
+    applicant, 'applicant', applicationFixture(6 * 1024 * 1024),
+  ));
+  const chunks = collection(ref, 'catalogueChunks');
+  assert.equal((await assertSucceeds(getDocs(chunks))).size, 12);
+  await assertFails(schoolApplicationUpload(applicant, 'applicant', applicationFixture()));
+  await assertFails(getDocs(collection(applicant, 'schoolApplications')));
+  await assertFails(updateDoc(ref, { status: 'approved' }));
+  const outsider = verifiedDb('outsider', 'other@personal.example');
+  await assertFails(getDoc(doc(outsider, 'schoolApplications', 'applicant')));
+  await assertFails(getDoc(doc(outsider, 'schoolApplications', 'applicant', 'catalogueChunks', '0')));
+  await assertFails(setDoc(doc(outsider, 'platformAdmins', 'outsider'), { email: 'other@personal.example' }));
+  await grantReviewer();
+  const reviewer = verifiedDb('reviewer', 'reviewer@example.com');
+  await assertSucceeds(getDocs(collection(reviewer, 'schoolApplications')));
+  const privateChunk = doc(reviewer, 'schoolApplications', 'applicant', 'catalogueChunks', '0');
+  await assertSucceeds(getDoc(privateChunk));
+  await assertFails(getDocs(collection(verifiedDb('reviewer', 'different@example.com'), 'schoolApplications')));
+  await assertFails(getDocs(collection(verifiedDb('reviewer', 'reviewer@example.com', 'password', false), 'schoolApplications')));
+});
+
+test('reviewers decide pending applications atomically and only authorized school admins can set Google login', async () => {
+  const applicant = verifiedDb('applicant', applicantEmail);
+  await assertSucceeds(schoolApplicationUpload(applicant, 'applicant', applicationFixture()));
+  await grantReviewer();
+  const reviewer = verifiedDb('reviewer', 'reviewer@example.com');
+  const review = doc(reviewer, 'schoolApplications', 'applicant');
+  await assertFails(updateDoc(review, { status: 'approved', reviewedBy: 'reviewer', reviewedAt: serverTimestamp() }));
+  await assertFails(adminApproval(applicant, 'applicant', 'new-school', [schoolAdminEmail]));
+  await assertFails(adminApproval(reviewer, 'applicant', 'new-school', []));
+  await assertFails(adminApproval(reviewer, 'applicant', 'new-school', [schoolAdminEmail, schoolAdminEmail]));
+  await assertFails(adminApproval(reviewer, 'applicant', 'new-school', ['office@other.example']));
+  await assertFails(adminApproval(reviewer, 'applicant', 'new-school', [
+    schoolAdminEmail, 'second@examplehigh.edu', 'third@examplehigh.edu', 'fourth@examplehigh.edu',
+  ]));
+  await assertFails(adminApproval(reviewer, 'applicant', 'new-school', [schoolAdminEmail], {
+    contactEmail: schoolAdminEmail,
+  }));
+  await assertSucceeds(adminApproval(reviewer, 'applicant', 'new-school', [schoolAdminEmail]));
+  assert.equal((await getDoc(review)).data().status, 'approved');
+  await assertFails(updateDoc(review, { status: 'rejected', reviewedBy: 'reviewer', reviewedAt: serverTimestamp() }));
+  const visitor = environment.unauthenticatedContext().firestore();
+  const published = await assertSucceeds(getDoc(doc(visitor, 'schoolRegistry', 'new-school')));
+  assert.equal(published.data().logo.toBase64(), logo.toBase64());
+  assert.equal(published.data().contactEmail, undefined);
+  assert.equal(published.data().allowGoogleSignIn, false);
+  await assertFails(getDoc(doc(visitor, 'schoolAdministration', 'new-school')));
+  await assertFails(getDoc(doc(visitor, 'schoolDomains', approvedSchool.emailDomain)));
+
+  const second = verifiedDb('second', applicantEmail);
+  await assertSucceeds(schoolApplicationUpload(second, 'second', applicationFixture()));
+  await assertFails(adminApproval(reviewer, 'second', 'duplicate-school', [schoolAdminEmail]));
+  const secondReview = doc(reviewer, 'schoolApplications', 'second');
+  await assertFails(updateDoc(secondReview, {
+    status: 'rejected', reviewedAt: serverTimestamp(), reviewedBy: 'reviewer', contactEmail: 'other@examplehigh.edu',
+  }));
+  await assertSucceeds(updateDoc(secondReview, {
+    status: 'rejected', reviewedAt: serverTimestamp(), reviewedBy: 'reviewer',
+  }));
+  assert.equal((await getDoc(doc(second, 'schoolApplications', 'second'))).data().status, 'rejected');
+
+  async function join(db, uid, email) {
+    return setDoc(doc(db, 'users', uid), { schoolId: 'new-school', name: 'School Member', grade: 11, email });
+  }
+  const office = verifiedDb('office', schoolAdminEmail);
+  const student = verifiedDb('student', 'student@examplehigh.edu');
+  const googleStudent = verifiedDb('google-student', 'google-student@examplehigh.edu', 'google.com');
+  await assertFails(join(googleStudent, 'google-student', 'google-student@examplehigh.edu'));
+  await assertSucceeds(join(student, 'student', 'student@examplehigh.edu'));
+  await assertSucceeds(join(office, 'office', schoolAdminEmail));
+  await assertFails(getDoc(doc(student, 'schoolAdministration', 'new-school')));
+  await assertSucceeds(getDoc(doc(office, 'schoolAdministration', 'new-school')));
+  await assertFails(updateDoc(doc(student, 'schoolRegistry', 'new-school'), { allowGoogleSignIn: true }));
+  const registry = doc(office, 'schoolRegistry', 'new-school');
+  await assertFails(updateDoc(registry, { allowGoogleSignIn: true, color: '#000000' }));
+  await assertSucceeds(updateDoc(registry, { allowGoogleSignIn: true }));
+  await assertSucceeds(join(googleStudent, 'google-student', 'google-student@examplehigh.edu'));
+  await assertFails(join(verifiedDb('consumer', 'personal@gmail.com', 'google.com'), 'consumer', 'personal@gmail.com'));
+  const directory = collection(googleStudent, 'schools', 'new-school', 'directory');
+  await assertSucceeds(getDocs(directory));
+  await assertSucceeds(updateDoc(registry, { allowGoogleSignIn: false }));
+  await assertFails(getDocs(directory));
 });
 
 test('verified exact domains enroll in approved schools and legacy accounts remain usable', async () => {
   await environment.withSecurityRulesDisabled(async (admin) => {
     const db = admin.firestore();
-    await setDoc(doc(db, 'schoolRegistry', 'example-high'), approvedSchool);
+    await setDoc(doc(db, 'schoolRegistry', 'example-high'), {
+      ...approvedSchool, allowGoogleSignIn: true,
+    });
     await setDoc(doc(db, 'schoolRegistry', 'pending-high'), {
       ...approvedSchool,
       status: 'pending',

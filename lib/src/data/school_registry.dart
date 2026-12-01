@@ -1,7 +1,13 @@
+import 'dart:math' as math;
+import 'dart:typed_data';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 const schoolRegistrationDefaultColor = '#244A73';
+const schoolLogoMaxBytes = 256 * 1024;
+const schoolCatalogueMaxBytes = 6 * 1024 * 1024;
+const _catalogueChunkBytes = 512 * 1024;
 
 final _schoolDomain = RegExp(
   r'^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$',
@@ -16,6 +22,9 @@ class RegisteredSchool {
     required this.emailDomain,
     this.location = '',
     this.color = schoolRegistrationDefaultColor,
+    this.allowGoogleSignIn = false,
+    this.isReviewSchool = false,
+    this.logoBytes,
   });
 
   final String id;
@@ -23,6 +32,9 @@ class RegisteredSchool {
   final String emailDomain;
   final String location;
   final String color;
+  final bool allowGoogleSignIn;
+  final bool isReviewSchool;
+  final Uint8List? logoBytes;
 
   static RegisteredSchool? _parse(String id, Map<String, dynamic>? data) {
     if (data == null ||
@@ -48,6 +60,9 @@ class RegisteredSchool {
       color: color is String && _schoolHexColor.hasMatch(color)
           ? color
           : schoolRegistrationDefaultColor,
+      allowGoogleSignIn: data['allowGoogleSignIn'] == true,
+      isReviewSchool: data['status'] == 'review',
+      logoBytes: _blobBytes(data['logo']),
     );
   }
 }
@@ -92,17 +107,45 @@ class FirebaseSchoolRegistry implements SchoolRegistry {
   }
 }
 
+Uint8List? _blobBytes(Object? value) =>
+    value is Blob ? Uint8List.fromList(value.bytes) : null;
+
+bool _hasPrefix(Uint8List? bytes, List<int> prefix) {
+  if (bytes == null || bytes.length < prefix.length) return false;
+  for (var index = 0; index < prefix.length; index++) {
+    if (bytes[index] != prefix[index]) return false;
+  }
+  return true;
+}
+
+bool isSchoolCataloguePdf(Uint8List? bytes) =>
+    _hasPrefix(bytes, const [37, 80, 68, 70, 45]); // %PDF-
+
+String? schoolLogoMimeType(Uint8List? bytes) {
+  if (_hasPrefix(bytes, const [137, 80, 78, 71, 13, 10, 26, 10])) {
+    return 'image/png';
+  }
+  if (_hasPrefix(bytes, const [255, 216, 255])) return 'image/jpeg';
+  return null;
+}
+
 enum SchoolApplicationStatus { pending, approved, rejected }
 
 class SchoolApplicationDraft {
   const SchoolApplicationDraft({
     required this.schoolName,
     required this.applicantName,
-    required this.applicantRole,
+    this.applicantRole = '',
     required this.contactEmail,
     required this.emailDomain,
     this.location = '',
     this.color = schoolRegistrationDefaultColor,
+    this.contactName = '',
+    this.webcalConfirmed = false,
+    this.logoBytes,
+    this.logoMimeType = '',
+    this.catalogueBytes,
+    this.catalogueName = '',
   });
 
   final String schoolName;
@@ -113,11 +156,19 @@ class SchoolApplicationDraft {
   final String location;
   final String color;
 
+  final String contactName;
+  final bool webcalConfirmed;
+  final Uint8List? logoBytes;
+  final String logoMimeType;
+  final Uint8List? catalogueBytes;
+  final String catalogueName;
+
   Map<String, Object> _checkedData() {
     final name = schoolName.trim();
     final representative = applicantName.trim();
     final role = applicantRole.trim();
-    final contact = contactEmail.trim();
+    final teacher = contactName.trim();
+    final contact = contactEmail.trim().toLowerCase();
     final domain = emailDomain.trim().toLowerCase();
     final place = location.trim();
     final accent = color.trim().toUpperCase();
@@ -126,11 +177,12 @@ class SchoolApplicationDraft {
         name.length > 120 ||
         representative.length < 2 ||
         representative.length > 80 ||
-        role.length < 2 ||
+        teacher.length < 2 ||
+        teacher.length > 80 ||
         role.length > 80 ||
         place.length > 120) {
       throw const SchoolRegistrationException(
-        'Check the school name, your name and position, and the location.',
+        'Check the school name, your name, and the school contact name.',
       );
     }
     if (domain.length > 253 || !_schoolDomain.hasMatch(domain)) {
@@ -149,42 +201,94 @@ class SchoolApplicationDraft {
       throw const SchoolRegistrationException('Enter a valid school color.');
     }
 
+    if (!webcalConfirmed) {
+      throw const SchoolRegistrationException(
+        'Confirm that your school uses WebCal.',
+      );
+    }
+    final logo = logoBytes;
+    final mimeType = schoolLogoMimeType(logo);
+    if (logo == null ||
+        logo.length > schoolLogoMaxBytes ||
+        mimeType == null ||
+        (logoMimeType.isNotEmpty && logoMimeType != mimeType)) {
+      throw const SchoolRegistrationException(
+        'Choose a PNG or JPEG school logo up to 256 KiB.',
+      );
+    }
+    final catalogue = catalogueBytes;
+    final filename = catalogueName.trim();
+    if (catalogue == null ||
+        catalogue.length > schoolCatalogueMaxBytes ||
+        !isSchoolCataloguePdf(catalogue) ||
+        filename.length < 5 ||
+        filename.length > 180 ||
+        !filename.toLowerCase().endsWith('.pdf') ||
+        filename.codeUnits.any(
+          (character) => const [47, 92, 10, 13].contains(character),
+        )) {
+      throw const SchoolRegistrationException(
+        'Choose a course catalogue PDF up to 6 MiB.',
+      );
+    }
+
     return {
       'schoolName': name,
       'applicantName': representative,
       'applicantRole': role,
+      'contactName': teacher,
       'contactEmail': contact,
       'emailDomain': domain,
       'location': place,
       'color': accent,
+      'webcalConfirmed': true,
+      'logo': Blob(logo),
+      'logoMimeType': mimeType,
+      'catalogueName': filename,
+      'catalogueBytesCount': catalogue.length,
     };
   }
 }
 
 class SchoolApplication {
   const SchoolApplication({
+    this.id = '',
     required this.draft,
     required this.applicantEmail,
     required this.status,
     this.submittedAt,
+    this.catalogueBytesCount = 0,
   });
 
+  final String id;
   final SchoolApplicationDraft draft;
   final String applicantEmail;
   final SchoolApplicationStatus status;
   final DateTime? submittedAt;
+  final int catalogueBytesCount;
 
-  factory SchoolApplication._fromData(Map<String, dynamic> data) {
+  bool get hasRequiredAttachments =>
+      schoolLogoMimeType(draft.logoBytes) != null &&
+      catalogueBytesCount >= 5 &&
+      catalogueBytesCount <= schoolCatalogueMaxBytes;
+
+  factory SchoolApplication._fromData(String id, Map<String, dynamic> data) {
     final submittedAt = data['submittedAt'];
     return SchoolApplication(
+      id: id,
       draft: SchoolApplicationDraft(
         schoolName: data['schoolName'] as String,
         applicantName: data['applicantName'] as String,
-        applicantRole: data['applicantRole'] as String,
+        applicantRole: data['applicantRole'] as String? ?? '',
+        contactName: data['contactName'] as String? ?? '',
         contactEmail: data['contactEmail'] as String,
         emailDomain: data['emailDomain'] as String,
         location: data['location'] as String? ?? '',
         color: data['color'] as String? ?? schoolRegistrationDefaultColor,
+        webcalConfirmed: data['webcalConfirmed'] == true,
+        logoBytes: _blobBytes(data['logo']),
+        logoMimeType: data['logoMimeType'] as String? ?? '',
+        catalogueName: data['catalogueName'] as String? ?? '',
       ),
       applicantEmail: data['applicantEmail'] as String,
       status: switch (data['status']) {
@@ -193,8 +297,33 @@ class SchoolApplication {
         _ => SchoolApplicationStatus.pending,
       },
       submittedAt: submittedAt is Timestamp ? submittedAt.toDate() : null,
+      catalogueBytesCount: data['catalogueBytesCount'] as int? ?? 0,
     );
   }
+}
+
+class SchoolApplicationAttachments {
+  const SchoolApplicationAttachments({
+    this.logoBytes,
+    this.catalogueBytes,
+    this.logoMimeType = '',
+    this.catalogueName = '',
+  });
+
+  final Uint8List? logoBytes;
+  final Uint8List? catalogueBytes;
+  final String logoMimeType;
+  final String catalogueName;
+}
+
+class SchoolAdminSettings {
+  const SchoolAdminSettings({
+    required this.allowGoogleSignIn,
+    required this.adminEmails,
+  });
+
+  final bool allowGoogleSignIn;
+  final List<String> adminEmails;
 }
 
 class SchoolRegistrationException implements Exception {
@@ -209,6 +338,22 @@ class SchoolRegistrationException implements Exception {
 abstract interface class SchoolRegistrationRepository {
   Future<SchoolApplication?> loadMyApplication();
   Future<void> submitApplication(SchoolApplicationDraft draft);
+  Future<bool> canReviewApplications();
+  Future<List<SchoolApplication>> listApplications();
+  Future<SchoolApplicationAttachments> loadAttachments(
+    SchoolApplication application,
+  );
+  Future<void> approveApplication(
+    SchoolApplication application, {
+    required List<String> adminEmails,
+    bool allowGoogleSignIn = false,
+  });
+  Future<void> rejectApplication(SchoolApplication application);
+  Future<SchoolAdminSettings?> loadSchoolAdminSettings(String schoolId);
+  Future<void> updateSchoolSignIn(
+    String schoolId, {
+    required bool allowGoogleSignIn,
+  });
 }
 
 class FirebaseSchoolRegistrationRepository
@@ -221,8 +366,18 @@ class FirebaseSchoolRegistrationRepository
   final FirebaseFirestore firestore;
   final FirebaseAuth auth;
 
+  CollectionReference<Map<String, dynamic>> get _applications =>
+      firestore.collection('schoolApplications');
+
   DocumentReference<Map<String, dynamic>> _application(String uid) =>
-      firestore.collection('schoolApplications').doc(uid);
+      _applications.doc(uid);
+
+  DocumentReference<Map<String, dynamic>> _school(String schoolId) =>
+      firestore.collection('schoolRegistry').doc(schoolId);
+
+  DocumentReference<Map<String, dynamic>> _schoolAdministration(
+    String schoolId,
+  ) => firestore.collection('schoolAdministration').doc(schoolId);
 
   User _currentUser() {
     final user = auth.currentUser;
@@ -237,7 +392,7 @@ class FirebaseSchoolRegistrationRepository
     final user = _currentUser();
     final doc = await _application(user.uid).get();
     final data = doc.data();
-    return data == null ? null : SchoolApplication._fromData(data);
+    return data == null ? null : SchoolApplication._fromData(doc.id, data);
   }
 
   @override
@@ -246,32 +401,267 @@ class FirebaseSchoolRegistrationRepository
     final email = user.email;
     final token = await user.getIdTokenResult();
     final fields = draft._checkedData();
-    final canApply =
-        token.signInProvider == 'google.com' ||
-        (token.signInProvider == 'password' &&
-            email?.toLowerCase() == fields['contactEmail']);
     if (email == null ||
         !user.emailVerified ||
-        !canApply ||
+        !['password', 'google.com'].contains(token.signInProvider) ||
         auth.currentUser?.uid != user.uid) {
       throw const SchoolRegistrationException(
-        'Use a verified account to register a school. Compass accounts must match the school contact email.',
+        'Verify your email before submitting a school application.',
       );
     }
 
     final reference = _application(user.uid);
-    await firestore.runTransaction((transaction) async {
-      if ((await transaction.get(reference)).exists) {
+    if ((await reference.get()).exists) {
+      throw const SchoolRegistrationException(
+        'This account already has a school registration application.',
+      );
+    }
+    final pdf = draft.catalogueBytes!;
+    final batch = firestore.batch();
+    batch.set(reference, {
+      ...fields,
+      'applicantEmail': email,
+      'status': 'pending',
+      'submittedAt': FieldValue.serverTimestamp(),
+    });
+    for (var offset = 0; offset < pdf.length; offset += _catalogueChunkBytes) {
+      final index = offset ~/ _catalogueChunkBytes;
+      batch.set(reference.collection('catalogueChunks').doc('$index'), {
+        'index': index,
+        'bytes': Blob(
+          Uint8List.sublistView(
+            pdf,
+            offset,
+            math.min(offset + _catalogueChunkBytes, pdf.length),
+          ),
+        ),
+      });
+    }
+    try {
+      await batch.commit();
+    } on FirebaseException catch (error) {
+      if (error.code == 'permission-denied' && (await reference.get()).exists) {
         throw const SchoolRegistrationException(
           'This account already has a school registration application.',
         );
       }
-      transaction.set(reference, {
-        ...fields,
-        'applicantEmail': email,
-        'status': 'pending',
-        'submittedAt': FieldValue.serverTimestamp(),
+      rethrow;
+    }
+  }
+
+  @override
+  Future<bool> canReviewApplications() async {
+    final user = auth.currentUser;
+    final email = user?.email?.trim().toLowerCase();
+    if (user == null || email == null || !user.emailVerified) return false;
+    final grant = await firestore
+        .collection('platformAdmins')
+        .doc(user.uid)
+        .get();
+    return auth.currentUser?.uid == user.uid && grant.data()?['email'] == email;
+  }
+
+  @override
+  Future<List<SchoolApplication>> listApplications() async {
+    final snapshot = await _applications
+        .orderBy('submittedAt', descending: true)
+        .get();
+    return [
+      for (final doc in snapshot.docs)
+        SchoolApplication._fromData(doc.id, doc.data()),
+    ];
+  }
+
+  @override
+  Future<SchoolApplicationAttachments> loadAttachments(
+    SchoolApplication application,
+  ) async {
+    final draft = application.draft;
+    final count = application.catalogueBytesCount;
+    Uint8List? pdf;
+    if (count > 0) {
+      if (count > schoolCatalogueMaxBytes) {
+        throw const SchoolRegistrationException(
+          'The catalogue PDF is too large.',
+        );
+      }
+      final snapshot = await _application(application.id)
+          .collection('catalogueChunks')
+          .orderBy('index')
+          .get();
+      final expectedChunks =
+          (count + _catalogueChunkBytes - 1) ~/ _catalogueChunkBytes;
+      if (snapshot.docs.length != expectedChunks) {
+        throw const SchoolRegistrationException(
+          'The catalogue PDF upload is incomplete.',
+        );
+      }
+      pdf = Uint8List(count);
+      for (final (index, doc) in snapshot.docs.indexed) {
+        final data = doc.data();
+        final part = _blobBytes(data['bytes']);
+        final offset = index * _catalogueChunkBytes;
+        if (doc.id != '$index' ||
+            data['index'] != index ||
+            part == null ||
+            part.length != math.min(_catalogueChunkBytes, count - offset)) {
+          throw const SchoolRegistrationException(
+            'The catalogue PDF upload is incomplete.',
+          );
+        }
+        pdf.setAll(offset, part);
+      }
+      if (!isSchoolCataloguePdf(pdf)) {
+        throw const SchoolRegistrationException(
+          'The catalogue file is not a PDF.',
+        );
+      }
+    }
+    return SchoolApplicationAttachments(
+      catalogueBytes: pdf,
+      catalogueName: draft.catalogueName,
+      logoBytes: draft.logoBytes,
+      logoMimeType: draft.logoMimeType,
+    );
+  }
+
+  @override
+  Future<void> approveApplication(
+    SchoolApplication application, {
+    required List<String> adminEmails,
+    bool allowGoogleSignIn = false,
+  }) async {
+    final reviewer = _currentUser();
+    if (application.status != SchoolApplicationStatus.pending ||
+        !application.hasRequiredAttachments ||
+        !application.draft.webcalConfirmed) {
+      throw const SchoolRegistrationException(
+        'The school must confirm WebCal and provide a logo and catalogue PDF before approval.',
+      );
+    }
+    await loadAttachments(application);
+    final domain = application.draft.emailDomain;
+    final admins = adminEmails
+        .map((email) => email.trim().toLowerCase())
+        .toList();
+    if (admins.isEmpty ||
+        admins.length > 3 ||
+        admins.toSet().length != admins.length ||
+        !admins.every(
+          (email) =>
+              email.length <= 254 &&
+              _contactAddress.hasMatch(email) &&
+              email.split('@').last == domain,
+        )) {
+      throw const SchoolRegistrationException(
+        'Enter one to three different administrator emails at the school domain.',
+      );
+    }
+
+    // A reservation makes the domain unique for app approvals. This query also
+    // catches schools published before reservations were introduced.
+    final earlier = await firestore
+        .collection('schoolRegistry')
+        .where('status', isEqualTo: 'approved')
+        .where('emailDomain', isEqualTo: domain)
+        .limit(1)
+        .get(const GetOptions(source: Source.server));
+    if (earlier.docs.isNotEmpty) _alreadyRegistered();
+
+    final reservation = firestore.collection('schoolDomains').doc(domain);
+    final namePart = application.draft.schoolName
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+        .replaceAll(RegExp(r'^-+|-+$'), '');
+    final prefix = namePart.isEmpty ? 'school' : namePart;
+    final suffix = firestore
+        .collection('schoolRegistry')
+        .doc()
+        .id
+        .toLowerCase();
+    final school = _school(
+      '${prefix.substring(0, math.min(56, prefix.length))}-$suffix',
+    );
+    final applicationRef = _application(application.id);
+    await firestore.runTransaction((transaction) async {
+      final newest = (await transaction.get(applicationRef)).data();
+      if (newest == null || newest['status'] != 'pending') {
+        throw const SchoolRegistrationException(
+          'This application has already been reviewed.',
+        );
+      }
+      if ((await transaction.get(reservation)).exists) _alreadyRegistered();
+      transaction.set(reservation, {
+        'schoolId': school.id,
+        'applicationId': application.id,
+      });
+      transaction.set(school, {
+        'name': newest['schoolName'],
+        'emailDomain': newest['emailDomain'],
+        'location': newest['location'],
+        'color': newest['color'],
+        'status': 'approved',
+        'allowGoogleSignIn': allowGoogleSignIn,
+        'logo': newest['logo'],
+        'logoMimeType': newest['logoMimeType'],
+      });
+      transaction.set(_schoolAdministration(school.id), {
+        'emailDomain': domain,
+        'adminEmails': admins,
+      });
+      transaction.update(applicationRef, {
+        'status': 'approved',
+        'schoolId': school.id,
+        'reviewedAt': FieldValue.serverTimestamp(),
+        'reviewedBy': reviewer.uid,
       });
     });
   }
+
+  Never _alreadyRegistered() {
+    throw const SchoolRegistrationException(
+      'That email domain is already registered to a Compass school.',
+    );
+  }
+
+  @override
+  Future<void> rejectApplication(SchoolApplication application) async {
+    final reviewer = _currentUser();
+    final reference = _application(application.id);
+    await firestore.runTransaction((transaction) async {
+      final newest = (await transaction.get(reference)).data();
+      if (newest == null || newest['status'] != 'pending') {
+        throw const SchoolRegistrationException(
+          'This application has already been reviewed.',
+        );
+      }
+      transaction.update(reference, {
+        'status': 'rejected',
+        'reviewedAt': FieldValue.serverTimestamp(),
+        'reviewedBy': reviewer.uid,
+      });
+    });
+  }
+
+  @override
+  Future<SchoolAdminSettings?> loadSchoolAdminSettings(String schoolId) async {
+    try {
+      final admin = (await _schoolAdministration(schoolId).get()).data();
+      if (admin == null) return null;
+      final school = (await _school(schoolId).get()).data();
+      return SchoolAdminSettings(
+        allowGoogleSignIn: school?['allowGoogleSignIn'] == true,
+        adminEmails: List<String>.from(admin['adminEmails'] as List),
+      );
+    } on FirebaseException catch (error) {
+      if (error.code == 'permission-denied') return null;
+      rethrow;
+    }
+  }
+
+  @override
+  Future<void> updateSchoolSignIn(
+    String schoolId, {
+    required bool allowGoogleSignIn,
+  }) => _school(schoolId).update({'allowGoogleSignIn': allowGoogleSignIn});
 }

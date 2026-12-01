@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:compass_flutter/src/data/school_registry.dart';
 import 'package:compass_flutter/src/existing_account_sign_in.dart';
 import 'package:compass_flutter/src/firebase/firebase_accounts.dart';
@@ -12,14 +14,21 @@ Finder _field(String label) => find.byWidgetPredicate(
   (widget) => widget is TextField && widget.decoration?.labelText == label,
 );
 
+final _logo = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOQTV0MAAHIASYg/ATKAAAAAElFTkSuQmCC',
+);
+
 Future<void> _enter(WidgetTester tester, String label, String text) async {
   final field = _field(label);
   await tester.ensureVisible(field);
+  await tester.pumpAndSettle();
   await tester.enterText(field, text);
 }
 
 Future<void> _tap(WidgetTester tester, Finder finder) async {
+  await tester.pumpAndSettle();
   await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
   await tester.tap(finder);
   await tester.pumpAndSettle();
 }
@@ -77,48 +86,93 @@ void main() {
     expect(find.text('Open sign-in'), findsOne);
   });
 
-  testWidgets('school application requires a same-domain contact email', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(390, 700);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final drafts = <SchoolApplicationDraft>[];
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: localCompassTheme(Brightness.dark),
-        home: SchoolRegistrationPage(
-          loadApplication: () async => null,
-          submit: (draft) async => drafts.add(draft),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
+  for (final brightness in Brightness.values) {
+    for (final width in [390.0, 1120.0]) {
+      testWidgets(
+        'school application requires a same-domain contact email (${brightness.name}, ${width.toInt()}px)',
+        (tester) async {
+          tester.view.physicalSize = Size(width, 700);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          final drafts = <SchoolApplicationDraft>[];
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: localCompassTheme(brightness),
+              home: SchoolRegistrationPage(
+                loadApplication: () async => null,
+                submit: (draft) async => drafts.add(draft),
+                verifiedApplicantEmail: 'casey@harbor.edu',
+                pickLogo: () async => _logo,
+                pickCatalogue: () async => (
+                  name: 'Harbor Courses.pdf',
+                  bytes: Uint8List.fromList('%PDF-1.7'.codeUnits),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
 
-    await _enter(tester, 'School name', '  Harbor Academy  ');
-    await _enter(tester, 'School email domain', 'HARBOR.EDU');
-    await _enter(tester, 'School contact email', 'office@other.edu');
-    await _enter(tester, 'School color (optional)', '164a73');
-    await _enter(tester, 'Your full name', 'Casey Morgan');
-    await _enter(tester, 'Your role at the school', 'Dean');
-    await _tap(tester, find.text('Submit for review'));
+          await _enter(tester, 'School name', '  Harbor Academy  ');
+          await _enter(tester, 'School email domain', 'HARBOR.EDU');
+          await _enter(tester, 'School contact name', 'Jordan Counsel');
+          await _enter(tester, 'School contact email', 'office@other.edu');
+          await _enter(tester, 'School color (optional)', '164a73');
+          await _enter(tester, 'Your full name', 'Casey Morgan');
+          await _enter(tester, 'Your role at the school', 'Dean');
+          await _tap(tester, find.text('Submit for review'));
 
-    expect(drafts, isEmpty);
-    expect(find.text('Use an email from the school domain above.'), findsOne);
-    await _enter(tester, 'School contact email', 'Office@HARBOR.EDU');
-    await _tap(tester, find.text('Submit for review'));
+          expect(drafts, isEmpty);
+          expect(
+            find.text('Use an email from the school domain above.'),
+            findsOne,
+          );
+          await _enter(tester, 'School contact email', 'Office@HARBOR.EDU');
+          await _tap(tester, find.text('Submit for review'));
 
-    expect(drafts.single.schoolName, 'Harbor Academy');
-    expect(drafts.single.emailDomain, 'harbor.edu');
-    expect(drafts.single.contactEmail, 'office@harbor.edu');
-    expect(drafts.single.color, '#164A73');
-    expect(drafts.single.applicantRole, 'Dean');
-    expect(find.text('Application submitted'), findsOne);
-    expect(find.textContaining('after approval'), findsOne);
-    expect(find.text('School name'), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
+          expect(drafts, isEmpty);
+          expect(
+            find.textContaining('Confirm that your school uses WebCal.'),
+            findsOne,
+          );
+          expect(find.textContaining('Attach a school logo.'), findsOne);
+          expect(
+            find.textContaining('Attach a course catalogue PDF.'),
+            findsOne,
+          );
+
+          await _tap(
+            tester,
+            find.text('Our school uses WebCal for scheduling'),
+          );
+          for (final label in ['School logo', 'Course catalogue PDF']) {
+            await _tap(
+              tester,
+              find.descendant(
+                of: find.widgetWithText(ListTile, label),
+                matching: find.text('Choose'),
+              ),
+            );
+          }
+          await _tap(tester, find.text('Submit for review'));
+
+          expect(drafts.single.schoolName, 'Harbor Academy');
+          expect(drafts.single.emailDomain, 'harbor.edu');
+          expect(drafts.single.contactEmail, 'office@harbor.edu');
+          expect(drafts.single.contactName, 'Jordan Counsel');
+          expect(drafts.single.color, '#164A73');
+          expect(drafts.single.applicantRole, 'Dean');
+          expect(drafts.single.webcalConfirmed, isTrue);
+          expect(drafts.single.logoBytes, _logo);
+          expect(drafts.single.catalogueName, 'Harbor Courses.pdf');
+          expect(find.text('Application submitted'), findsOne);
+          expect(find.textContaining('after approval'), findsOne);
+          expect(find.text('School name'), findsNothing);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
 
   testWidgets('existing application displays its review status', (
     tester,

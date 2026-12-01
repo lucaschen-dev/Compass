@@ -1,4 +1,4 @@
-import { Timestamp } from 'firebase-admin/firestore';
+import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 
 const tombstoneHours = 24;
 
@@ -39,7 +39,20 @@ export async function eraseCompassAccount(database, auth, uid) {
     (ref) => ref.delete());
   await deleteMatches(database.collectionGroup('blocked').where('targetUid', '==', uid),
     (ref) => ref.delete());
-  await database.collection('schoolApplications').doc(uid).delete();
+  const application = database.collection('schoolApplications').doc(uid);
+  const domain = (await application.get()).get('emailDomain');
+  if (typeof domain === 'string' && domain.length > 0 && !domain.includes('/')) {
+    // Keep the approved school's unique domain without the deleted account ID.
+    const reservation = database.collection('schoolDomains').doc(domain);
+    await database.runTransaction(async (transaction) => {
+      const lock = await transaction.get(reservation);
+      if (lock.get('applicationId') === uid) {
+        transaction.update(reservation, { applicationId: FieldValue.delete() });
+      }
+    });
+  }
+  await database.recursiveDelete(application);
+  await database.collection('platformAdmins').doc(uid).delete();
   await database.recursiveDelete(user);
 
   // Leave the write lock behind until old Firebase ID tokens have expired.

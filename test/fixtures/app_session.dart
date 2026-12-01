@@ -34,7 +34,7 @@ Future<void> seedSession(
 
 Future<void> boot(WidgetTester tester) async {
   await tester.pumpWidget(const SizedBox.shrink());
-  await app.main();
+  await app.runCompass(demoBuild: true, startInDemo: true);
   await tester.pumpAndSettle();
 }
 

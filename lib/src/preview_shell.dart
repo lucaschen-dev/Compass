@@ -57,6 +57,7 @@ class PreviewShell extends StatefulWidget {
     required this.accountEmail,
     required this.onLogout,
     this.onRequestDeletion,
+    this.schoolSignInSettings,
     required this.localPreferences,
     required this.initialSaved,
   });
@@ -79,6 +80,7 @@ class PreviewShell extends StatefulWidget {
   final String accountEmail;
   final Future<void> Function() onLogout;
   final Future<void> Function(String receipt)? onRequestDeletion;
+  final WidgetBuilder? schoolSignInSettings;
   final SharedPreferencesAsync localPreferences;
   final Map<String, Object?> initialSaved;
   @override
@@ -173,6 +175,7 @@ class _PreviewShellState extends State<PreviewShell>
         onChangeTheme: widget.onChangeTheme,
         onLogout: widget.onLogout,
         onRequestDeletion: widget.onRequestDeletion,
+        schoolSignInSettings: widget.schoolSignInSettings,
         onSwitchSchool: widget.onSwitchSchool,
         cloudBacked: CompassScope.maybeOf(context) != null,
         onOpenFriends: CompassScope.maybeOf(context) == null

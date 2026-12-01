@@ -19,7 +19,7 @@ void main() {
   ) async {
     final p = SharedPreferencesAsync();
     await p.setString('compass.preview.selectedSchool', 'alderline');
-    await app.main();
+    await app.runCompass(demoBuild: true, startInDemo: true);
     await tester.pumpAndSettle();
     expect(find.text('Find Your School'), findsOneWidget);
     expect(find.byType(CupertinoTabBar), findsNothing);

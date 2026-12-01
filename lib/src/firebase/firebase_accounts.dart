@@ -222,7 +222,7 @@ class FirebaseSchoolAccounts implements SchoolAccounts {
   Future<void> resendVerification() => resendCompassVerification(auth);
 
   @override
-  bool get supportsGoogle => allowsGoogleSignIn;
+  bool get supportsGoogle => school.allowGoogleSignIn && allowsGoogleSignIn;
 
   @override
   String? get displayName => auth.currentUser?.displayName;
@@ -248,6 +248,10 @@ class FirebaseSchoolAccounts implements SchoolAccounts {
     if (user == null || user.email == null) return null;
     if (school.isRegistered && !_verifiedSchoolEmail(user)) return null;
     try {
+      if (!supportsGoogle &&
+          (await user.getIdTokenResult()).signInProvider == 'google.com') {
+        return null;
+      }
       final doc = await firestore.collection('users').doc(user.uid).get();
       if (auth.currentUser?.uid != user.uid) return null;
       final data = doc.data();
@@ -329,7 +333,8 @@ class FirebaseSchoolAccounts implements SchoolAccounts {
       throw const AccountException('Google sign-in is not available.');
     }
     try {
-      final provider = GoogleAuthProvider();
+      final provider = GoogleAuthProvider()
+        ..setCustomParameters({'hd': schoolEmailDomain(school)});
       final credential = kIsWeb
           ? await auth.signInWithPopup(provider)
           : await auth.signInWithProvider(provider);

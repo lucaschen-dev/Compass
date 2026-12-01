@@ -28,6 +28,7 @@ test('account deletion clears fixtures, preserves other users and confirms compl
       const myPost = `${schoolPath}/posts/my-post`;
       const otherPost = `${schoolPath}/posts/other-post`;
       const chat = `${schoolPath}/friendRequests/review-pair`;
+      const reservation = database.doc('schoolDomains/review.example');
       const erase = {
         [jobPath]: { status: 'pending', receipt },
         [receiptPath]: { status: 'pending' },
@@ -35,7 +36,9 @@ test('account deletion clears fixtures, preserves other users and confirms compl
         [`users/${uid}/schools/review-fixture/blocked/${other}`]: { displayName: 'Peer', targetUid: other },
         [`users/${other}/schools/review-fixture/blocked/${uid}`]: { displayName: 'Student', targetUid: uid },
         [`users/${uid}/schools/review-fixture/threads/thread/messages/message`]: { text: 'Old chat' },
-        [`schoolApplications/${uid}`]: { applicantEmail: email },
+        [`schoolApplications/${uid}`]: { applicantEmail: email, emailDomain: 'review.example' },
+        [`schoolApplications/${uid}/catalogueChunks/0`]: { index: 0, bytes: Buffer.from('%PDF-') },
+        [`platformAdmins/${uid}`]: { email },
         [`${schoolPath}/directory/${uid}`]: { name: 'Student' },
         [`${schoolPath}/photoSubmissions/pending-album`]: { authorId: uid, status: 'pending' },
         [`${schoolPath}/moderationReports/about`]: { targetUid: uid, reporterId: other },
@@ -55,6 +58,7 @@ test('account deletion clears fixtures, preserves other users and confirms compl
       for (const [path, data] of Object.entries({ ...erase, ...keep })) {
         batch.set(database.doc(path), data);
       }
+      batch.set(reservation, { applicationId: uid, schoolId: 'review-fixture' });
       await batch.commit();
 
       await assert.rejects(
@@ -75,6 +79,7 @@ test('account deletion clears fixtures, preserves other users and confirms compl
       for (const path of Object.keys(keep)) {
         assert.equal((await database.doc(path).get()).exists, true, path);
       }
+      assert.deepEqual((await reservation.get()).data(), { schoolId: 'review-fixture' });
       await assert.rejects(() => auth.getUser(uid), { code: 'auth/user-not-found' });
       assert.equal((await auth.getUser(other)).uid, other);
     } finally {

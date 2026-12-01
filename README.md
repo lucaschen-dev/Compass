@@ -4,8 +4,8 @@ Compass is a Flutter school community app. The hosted preview is available at [C
 
 ## Experience
 
-- The welcome screen has a subtle wave background and a searchable **Find Your School** list of approved schools. **Register** opens the private school application. Accepted schools use their chosen school color.
-- Learners join approved schools by verifying their school email and completing name and grade onboarding. The iPhone and Mac apps use a Compass password. The hosted web version also supports Google sign-in. Existing Google users can use **Forgot password** to set a Compass password for the same account. Sessions survive refresh.
+- The welcome screen opens **Find Your School**, a searchable list of approved schools. Pick a school to sign in. The picker also has a **Register** link for verified applicants. Approved schools display their uploaded logo and chosen color.
+- Learners join approved schools by verifying their school email and completing name and grade onboarding. The iPhone and Mac apps use a Compass password. School administrators can enable Google sign-in on the web for verified school email addresses. Existing Google users can use **Forgot password** to set a Compass password for the same account. Sessions survive refresh.
 - A school arrival animation fades in Compass and the school mark, then moves both into the Home header. The same brand elements remain mounted in the header, with stable type and color throughout the movement. Reduced-motion preferences are respected.
 - Four destinations: **Home**, **Guide**, **Chat**, and **Courses**. Desktop navigation highlights the entire icon-and-label row. The personal center is at the upper left. Appearance settings live inside the personal center.
 - Home carries Latest and For you feeds, six post categories, category/subtag filters, keyword search, topic recommendations, comments, likes, saved posts, anonymous posts, targeted questions, priorities, gallery posts, and composer drafts. For example, follow **Clubs → Badminton** to recommend badminton posts. Existing interest/time preferences still recommend sample peers, clubs, and events.
@@ -21,9 +21,9 @@ Compass is a Flutter school community app. The hosted preview is available at [C
 
 ## School registration and email
 
-The two former demo schools are retired from discovery and closed to new enrollment. Existing members can still sign in and access their school data.
+Production starts with an empty catalogue until the first real school is approved. Alderline and Cedarbrook run locally in the internal build. Start it with `flutter run --dart-define=demo=true` and hold the Compass wordmark for ten seconds to open the demo picker.
 
-Applications are saved in Firebase pending administrator review. The mail function sends a review notification when the project has configured an email provider and reviewer address. [School registration and review setup](docs/school-registration.md)
+Applications and their private attachments are saved in Firestore on Spark. Platform admins review them in **Applications**. A school approval records one to three school administrator emails. The optional email notifier requires a separate mail provider and Cloud Functions. [School registration and review setup](docs/school-registration.md)
 
 See [Moderation](docs/moderation.md) for handling reports and photo submissions.
 

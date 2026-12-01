@@ -23,6 +23,16 @@ service cloud.firestore {
         && request.auth.token.email is string;
     }
 
+    function platformReviewer() {
+      let grant = /databases/$(database)/documents/platformAdmins/$(request.auth.uid);
+      return verifiedEmail() && activeAccount(request.auth.uid) && exists(grant)
+        && get(grant).data.email == request.auth.token.email.lower();
+    }
+
+    function passwordOrGoogle() {
+      return request.auth.token.firebase.sign_in_provider in ['password', 'google.com'];
+    }
+
     function validEmailDomain(domain) {
       return domain is string && domain.size() <= 253
         && domain.matches('^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$');
@@ -45,26 +55,39 @@ service cloud.firestore {
       let school = get(/databases/$(database)/documents/schoolRegistry/$(schoolId)).data;
       return school.status == 'approved'
         && validEmailDomain(school.emailDomain)
-        && emailAtDomain(request.auth.token.email, school.emailDomain);
+        && emailAtDomain(request.auth.token.email, school.emailDomain)
+        && (request.auth.token.firebase.sign_in_provider == 'password'
+          || (request.auth.token.firebase.sign_in_provider == 'google.com'
+            && school.get('allowGoogleSignIn', false) == true));
     }
 
     function schoolApplicationOk(data) {
       return data.keys().hasOnly([
           'schoolName', 'applicantName', 'applicantRole', 'applicantEmail',
-          'contactEmail', 'emailDomain', 'location', 'color',
-          'status', 'submittedAt'
+          'contactName', 'contactEmail', 'emailDomain', 'location', 'color',
+          'status', 'submittedAt', 'webcalConfirmed', 'logo', 'logoMimeType',
+          'catalogueName', 'catalogueBytesCount'
         ])
         && data.applicantEmail == request.auth.token.email
         && data.schoolName is string && data.schoolName.trim().size() >= 2
         && data.schoolName.size() <= 120
         && data.applicantName is string && data.applicantName.trim().size() >= 2
         && data.applicantName.size() <= 80
-        && data.applicantRole is string && data.applicantRole.trim().size() >= 2
-        && data.applicantRole.size() <= 80
+        && data.applicantRole is string && data.applicantRole.size() <= 80
+        && data.contactName is string && data.contactName.trim().size() >= 2
+        && data.contactName.size() <= 80
         && data.location is string && data.location.size() <= 120
         && validEmailDomain(data.emailDomain)
         && emailAtDomain(data.contactEmail, data.emailDomain)
         && data.color is string && data.color.matches('^#[A-Fa-f0-9]{6}$')
+        && data.webcalConfirmed == true
+        && data.logo is bytes && data.logo.size() > 0 && data.logo.size() <= 262144
+        && data.logoMimeType in ['image/png', 'image/jpeg']
+        && data.catalogueName is string && data.catalogueName.size() >= 5
+        && data.catalogueName.size() <= 180
+        && data.catalogueName.lower().matches('^[^/\\\\\\r\\n]+[.]pdf$')
+        && data.catalogueBytesCount is int
+        && data.catalogueBytesCount >= 5 && data.catalogueBytesCount <= 6291456
         && data.status == 'pending'
         && data.submittedAt == request.time;
     }
@@ -77,8 +100,97 @@ service cloud.firestore {
       return schoolProfile(request.auth.uid);
     }
 
+    function existingGoogleAccess(schoolId) {
+      let entry = /databases/$(database)/documents/schoolRegistry/$(schoolId);
+      return !exists(entry) || get(entry).data.status != 'approved'
+        || (get(entry).data.get('allowGoogleSignIn', false) == true
+          && verifiedEmail()
+          && emailAtDomain(request.auth.token.email, get(entry).data.emailDomain));
+    }
+
     function belongsToSchool(schoolId) {
-      return signedIn() && userData().schoolId == schoolId;
+      return signedIn() && userData().schoolId == schoolId
+        && (request.auth.token.firebase.sign_in_provider != 'google.com'
+          || existingGoogleAccess(schoolId));
+    }
+
+    function validSchoolId(id) {
+      return id is string && id.matches('^[a-z0-9][a-z0-9-]{0,79}$')
+        && !(id in ['alderline', 'cedarbrook']);
+    }
+
+    function applicationPath(applicantId) {
+      return /databases/$(database)/documents/schoolApplications/$(applicantId);
+    }
+
+    function catalogueChunkPath(applicantId, index) {
+      return /databases/$(database)/documents/schoolApplications/$(applicantId)/catalogueChunks/$(index);
+    }
+
+    function registryPath(schoolId) {
+      return /databases/$(database)/documents/schoolRegistry/$(schoolId);
+    }
+
+    function administrationPath(schoolId) {
+      return /databases/$(database)/documents/schoolAdministration/$(schoolId);
+    }
+
+    function domainPath(domain) {
+      return /databases/$(database)/documents/schoolDomains/$(domain);
+    }
+
+    function approvalMatches(application, schoolId) {
+      return application.status == 'approved'
+        && application.schoolId == schoolId
+        && application.reviewedAt == request.time
+        && application.reviewedBy == request.auth.uid
+        && application.webcalConfirmed == true;
+    }
+
+    function administratorEmail(email, domain) {
+      return emailAtDomain(email, domain) && email == email.lower();
+    }
+
+    function schoolAdministratorsOk(data, domain) {
+      let admins = data.adminEmails;
+      return data.keys().hasOnly(['emailDomain', 'adminEmails'])
+        && data.emailDomain == domain
+        && admins is list && admins.size() >= 1 && admins.size() <= 3
+        && admins.toSet().size() == admins.size()
+        && administratorEmail(admins[0], domain)
+        && (admins.size() < 2 || administratorEmail(admins[1], domain))
+        && (admins.size() < 3 || administratorEmail(admins[2], domain));
+    }
+
+    function isSchoolAdministrator(schoolId) {
+      let staff = administrationPath(schoolId);
+      return verifiedEmail()
+        && activeAccount(request.auth.uid)
+        && belongsToSchool(schoolId)
+        && request.auth.token.email.lower() in get(staff).data.adminEmails;
+    }
+
+    function reviewedSchoolOk(schoolId, school) {
+      let domain = school.emailDomain;
+      let reservation = getAfter(domainPath(domain)).data;
+      let application = getAfter(applicationPath(reservation.applicationId)).data;
+      return validSchoolId(schoolId)
+        && school.keys().hasOnly([
+          'name', 'emailDomain', 'location', 'color', 'status',
+          'allowGoogleSignIn', 'logo', 'logoMimeType'
+        ])
+        && validEmailDomain(domain)
+        && school.status == 'approved'
+        && school.allowGoogleSignIn is bool
+        && reservation.schoolId == schoolId
+        && approvalMatches(application, schoolId)
+        && application.emailDomain == domain
+        && school.name == application.schoolName
+        && school.color == application.color
+        && school.location == application.location
+        && school.logo == application.logo
+        && school.logoMimeType == application.logoMimeType
+        && schoolAdministratorsOk(getAfter(administrationPath(schoolId)).data, domain);
     }
 
     function noSecrets(data) {
@@ -142,12 +254,56 @@ service cloud.firestore {
         && request.resource.data.grade <= 12;
     }
 
-    // Only the approved public catalog is available before sign-in.
+    match /platformAdmins/{uid} {
+      // Credentials are granted by a trusted operator, never by a client.
+      allow get: if verifiedEmail() && request.auth.uid == uid;
+      allow list, write: if false;
+    }
+
+    // Only the approved public catalogue is available before sign-in.
     match /schoolRegistry/{schoolId} {
       allow get: if resource.data.status == 'approved'
         || (resource.data.status == 'review' && belongsToSchool(schoolId));
       allow list: if resource.data.status == 'approved';
-      allow create, update, delete: if false;
+      allow create: if platformReviewer()
+        && reviewedSchoolOk(schoolId, request.resource.data);
+      allow update: if isSchoolAdministrator(schoolId)
+        && resource.data.status == 'approved'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['allowGoogleSignIn'])
+        && request.resource.data.allowGoogleSignIn is bool;
+      allow delete: if false;
+    }
+
+    match /schoolDomains/{domain} {
+      function reservationOk(data) {
+        let application = getAfter(applicationPath(data.applicationId)).data;
+        return validEmailDomain(domain)
+          && data.keys().hasOnly(['schoolId', 'applicationId'])
+          && validSchoolId(data.schoolId)
+          && approvalMatches(application, data.schoolId)
+          && application.emailDomain == domain
+          && getAfter(registryPath(data.schoolId)).data.emailDomain == domain;
+      }
+
+      allow get: if platformReviewer();
+      allow create: if platformReviewer() && reservationOk(request.resource.data);
+      allow list, update, delete: if false;
+    }
+
+    match /schoolAdministration/{schoolId} {
+      function adminAssignmentOk(data) {
+        let domain = getAfter(registryPath(schoolId)).data.emailDomain;
+        let reservation = getAfter(domainPath(domain)).data;
+        let application = getAfter(applicationPath(reservation.applicationId)).data;
+        return validSchoolId(schoolId)
+          && schoolAdministratorsOk(data, domain)
+          && reservation.schoolId == schoolId
+          && approvalMatches(application, schoolId);
+      }
+
+      allow get: if platformReviewer() || isSchoolAdministrator(schoolId);
+      allow create: if platformReviewer() && adminAssignmentOk(request.resource.data);
+      allow list, update, delete: if false;
     }
 
     match /accountDeletionRequests/{uid} {
@@ -175,15 +331,72 @@ service cloud.firestore {
     }
 
     match /schoolApplications/{applicantId} {
-      allow get: if signedIn() && request.auth.uid == applicantId;
+      function canReadApplication() {
+        return (signedIn() && request.auth.uid == applicantId) || platformReviewer();
+      }
+
+      function changesReviewOnly() {
+        let next = request.resource.data;
+        let changed = next.diff(resource.data).affectedKeys();
+        return resource.data.status == 'pending'
+          && next.reviewedAt == request.time
+          && next.reviewedBy == request.auth.uid
+          && ((next.status == 'rejected' && changed.hasOnly([
+              'status', 'reviewedAt', 'reviewedBy'
+            ]))
+            || (next.status == 'approved' && changed.hasOnly([
+              'status', 'schoolId', 'reviewedAt', 'reviewedBy'
+            ]) && approvalDocumentsMatch(next)));
+      }
+
+      function approvalDocumentsMatch(application) {
+        let schoolId = application.schoolId;
+        let domain = application.emailDomain;
+        let reservation = getAfter(domainPath(domain)).data;
+        return validSchoolId(schoolId)
+          && activeAccount(applicantId)
+          && application.webcalConfirmed == true
+          && application.logo is bytes
+          && application.catalogueBytesCount >= 5
+          && !exists(registryPath(schoolId))
+          && getAfter(registryPath(schoolId)).data.status == 'approved'
+          && reservation.schoolId == schoolId
+          && reservation.applicationId == applicantId
+          && schoolAdministratorsOk(getAfter(administrationPath(schoolId)).data, domain);
+      }
+
+      allow get: if canReadApplication();
+      allow list: if platformReviewer();
       allow create: if verifiedEmail()
         && request.auth.uid == applicantId
         && activeAccount(request.auth.uid)
-        && (request.auth.token.firebase.sign_in_provider == 'google.com'
-            || (request.auth.token.firebase.sign_in_provider == 'password'
-                && request.auth.token.email.lower() == request.resource.data.contactEmail.lower()))
-        && schoolApplicationOk(request.resource.data);
-      allow update, delete, list: if false;
+        && passwordOrGoogle()
+        && schoolApplicationOk(request.resource.data)
+        && existsAfter(catalogueChunkPath(applicantId, '0'));
+      allow update: if platformReviewer() && changesReviewOnly();
+      allow delete: if false;
+
+      match /catalogueChunks/{chunkId} {
+        function chunkOk(data) {
+          let application = getAfter(applicationPath(applicantId)).data;
+          let index = int(chunkId);
+          let remaining = application.catalogueBytesCount - index * 524288;
+          return application.submittedAt == request.time
+            && application.status == 'pending'
+            && data.keys().hasOnly(['index', 'bytes'])
+            && data.index == index
+            && remaining > 0
+            && data.bytes is bytes
+            && data.bytes.size() == (remaining > 524288 ? 524288 : remaining);
+        }
+
+        allow get, list: if canReadApplication();
+        allow create: if verifiedEmail()
+          && request.auth.uid == applicantId
+          && chunkId.matches('^([0-9]|1[01])$')
+          && chunkOk(request.resource.data);
+        allow update, delete: if false;
+      }
     }
 
     match /schools/{schoolId} {
