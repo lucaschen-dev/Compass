@@ -828,8 +828,9 @@ class _PostDetailState extends State<PostDetail> {
     final text = _reply.text.trim();
     if (text.isEmpty || _busy) return;
     final blocked = await TextModeration.blockReason(text);
+    if (!mounted) return;
     if (blocked != null) {
-      if (mounted) showAppError(context, blocked);
+      showAppError(context, blocked);
       return;
     }
     final community = widget.community;
