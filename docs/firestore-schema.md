@@ -25,7 +25,7 @@ users/{uid}/schools/{schoolId}/threads/{threadId}/messages/{messageId}
 
 **School catalog** (`schools/alderline`, `schools/cedarbrook`): `id`, `name`, `location`, `initials`, `emailDomain`.
 
-**Profile** (`users/{uid}`): `email`, `name`, `grade`, `schoolId`, `updatedAt`. Email/password accounts use `@{schoolId}.example`. A Google account keeps the Google email and the demo school chosen on the sign-in screen. The account’s school is fixed after profile creation.
+**Profile** (`users/{uid}`): `email`, `name`, `grade`, `schoolId`, `updatedAt`. New accounts must verify an email at the exact approved school domain, using a Compass password or the Google option on the web. Retired demo school profiles remain available to their existing members. The account’s school is fixed after profile creation.
 
 **Private state** (`users/{uid}/schools/{schoolId}`), one read and one write per sync:
 
@@ -41,7 +41,7 @@ users/{uid}/schools/{schoolId}/threads/{threadId}/messages/{messageId}
 | `followedTags` | string[] |
 | `updatedAt` | timestamp |
 
-**Directory** (`schools/{schoolId}/directory/{uid}`): `name` only. An account can show or hide its own name. Existing users can receive a request without listing their name by sharing their exact Compass code, which is their Firebase Auth UID. Directory entries are opt-in and private profile fields are not copied into them. When the private name changes, an account can hide and publish its name again. School membership here means membership in a Compass demo school.
+**Directory** (`schools/{schoolId}/directory/{uid}`): `name` only. An account can show or hide its own name. Existing users can receive a request without listing their name by sharing their exact Compass code, which is their Firebase Auth UID. Directory entries are opt-in and private profile fields are not copied into them. When the private name changes, an account can hide and publish its name again. Directory visibility stays within that Compass school.
 
 **Friend request** (`schools/{schoolId}/friendRequests/{pairId}`): sorted `participants` (exactly two Firebase UIDs), `senderId`, `recipientId`, `senderName`, `status`, `createdAt`, `updatedAt`. The document ID is the two sorted UIDs joined with `:`. Status begins at `pending`. The recipient can change it to `accepted` or `declined`, and the sender can change it to `canceled`. On acceptance the recipient adds `recipientName` from their own profile. Only accepted requests count as friends, and both people can see the accepted relationship. One canonical document and transactional writes keep simultaneous sends and retries consistent. A canceled request can be sent again. Decline is terminal.
 
@@ -61,10 +61,18 @@ The app hydrates private state once at sign-in into SharedPreferences and the in
 
 ## Rules
 
-Signed-in users can read both demo school catalogs. Profile and private state are limited to `request.auth.uid`. Directory reads require matching school membership. A directory owner can publish only their current profile name. Friend request queries must filter by the signed-in UID in `participants`. Rules verify the request participants, their school, the sender name, and who can accept, decline, or cancel. Friend message reads and sends require an accepted friendship and matching school membership for both accounts. Message queries must specify a limit of 50 or less. Posts and replies require the user’s school to match. Authors may edit their own posts and replies. A post owner can remove replies when deleting their post. Legacy demo backup access requires the matching school and account UID in its path. The former shared demo chat path is denied because demo IDs do not establish historical participants. Calendar and password fields are rejected. Rules are in `firestore.rules`. Email/password accounts must use the school domain. Google accounts may use the Google email.
+Profile and private state are limited to `request.auth.uid`. Directory reads require matching school membership. A directory owner can publish only their current profile name. Friend request queries must filter by the signed-in UID in `participants`. Rules verify the request participants, their school, the sender name, and who can accept, decline, or cancel. Friend message reads and sends require an accepted friendship and matching school membership for both accounts. Message queries must specify a limit of 50 or less. Posts and replies require the user’s school to match. Authors may edit their own posts and replies. A post owner can remove replies when deleting their post. Legacy demo backup access requires the matching school and account UID in its path. The former shared demo chat path is denied because demo IDs do not establish historical participants. Calendar and password fields are rejected. Rules are in `firestore.rules`.
 
 
 Shared posts and replies can include an `authorName` snapshot. Firestore verifies that it matches the signed-in author's private profile name. An anonymous post must omit `authorName`. Named legacy posts and replies can still omit the field until their author republishes the attribution through the app. School members can read the name alongside the shared content without getting access to the author's private profile or changing directory visibility.
+
+## School applications and discovery
+
+`schoolApplications/{uid}` stores the applicant’s name, role, verified Google sign-in email, school contact email and domain, school name, location, requested color, review status, and submission time. A Firebase user with a verified Google email can create their own pending application once and read its status. A reviewer verifies the applicant’s authority with the school before changing the status.
+
+`schoolRegistry/{schoolId}` holds public discovery data for approved schools. Only an administrator or trusted service can publish a registry entry. Store only the public fields `name`, `emailDomain`, `location`, `color`, and `status`. Use a lowercase school ID with letters, digits, or hyphens, a lowercase institutional email domain, and a color in `#RRGGBB` form.
+
+New accounts require a verified email at the approved school’s exact domain. An account’s school ID is fixed after creation. Existing Alderline and Cedarbrook accounts retain access to their signed-in school data. Those schools are retired from discovery and do not accept new accounts.
 
 ## Verify Firestore rules locally
 
@@ -78,3 +86,6 @@ COMPASS_FIREBASE_TEST_RUNTIME="$rules_runtime" \
   --project demo-compass-friends --only firestore \
   'node --test scripts/test_firestore_friends.mjs'
 ```
+
+
+New shared gallery uploads go to a private school photo submission until an operator publishes them. Account deletion requests are private and place a temporary write lock on the account. The device that requested deletion checks an opaque receipt containing only the processing status. See the [moderation guide](moderation.md) and [App Store release checks](app-store-readiness.md).

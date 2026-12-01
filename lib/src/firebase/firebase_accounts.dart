@@ -8,6 +8,109 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../local_accounts.dart';
 import '../school_demo.dart';
 
+// App Store builds use Compass-owned email/password accounts. Google remains
+// available on the web and other native platforms for existing customers.
+bool get allowsGoogleSignIn =>
+    kIsWeb ||
+    (defaultTargetPlatform != TargetPlatform.iOS &&
+        defaultTargetPlatform != TargetPlatform.macOS);
+
+Future<User> signInToCompassWithPassword(
+  FirebaseAuth auth,
+  String email,
+  String password,
+) async {
+  try {
+    final credential = await auth.signInWithEmailAndPassword(
+      email: email,
+      password: password,
+    );
+    final user = credential.user;
+    if (user == null) {
+      throw const AccountException('Could not log in. Please try again.');
+    }
+    return user;
+  } on FirebaseAuthException catch (error) {
+    throw _authError(error, creating: false);
+  }
+}
+
+Future<Never> createCompassPasswordAccount(
+  FirebaseAuth auth,
+  String email,
+  String password,
+) async {
+  validateNewPassword(password);
+  final User? user;
+  try {
+    final credential = await auth.createUserWithEmailAndPassword(
+      email: email,
+      password: password,
+    );
+    user = credential.user;
+  } on FirebaseAuthException catch (error) {
+    throw _authError(error, creating: true);
+  }
+  if (user == null) {
+    throw const AccountException(
+      'Could not save your account. Please try again.',
+    );
+  }
+  try {
+    await user.sendEmailVerification();
+  } on FirebaseAuthException {
+    // Keep verification available when the account was created but the email
+    // request failed. The user can resend it without making another account.
+    throw EmailVerificationRequired(email, sent: false);
+  }
+  throw EmailVerificationRequired(email, sent: true);
+}
+
+Future<void> sendCompassPasswordReset(FirebaseAuth auth, String email) async {
+  try {
+    await auth.sendPasswordResetEmail(email: email);
+  } on FirebaseAuthException catch (error) {
+    // Avoid exposing which addresses already have an account.
+    if (error.code != 'user-not-found') {
+      throw _authError(error, creating: false);
+    }
+  }
+}
+
+Future<User> verifyCompassEmail(FirebaseAuth auth) async {
+  final user = auth.currentUser;
+  final email = user?.email;
+  if (user == null || email == null) {
+    throw const AccountException('Sign in again to verify your email.');
+  }
+  try {
+    await user.reload();
+    final refreshed = auth.currentUser;
+    if (refreshed == null || refreshed.uid != user.uid) {
+      throw const AccountException('Sign in again to verify your email.');
+    }
+    if (!refreshed.emailVerified) {
+      throw EmailVerificationRequired(email, sent: false);
+    }
+    await refreshed.getIdToken(true);
+    return refreshed;
+  } on FirebaseAuthException catch (error) {
+    throw _authError(error, creating: false);
+  }
+}
+
+Future<void> resendCompassVerification(FirebaseAuth auth) async {
+  final user = auth.currentUser;
+  if (user == null) {
+    throw const AccountException('Sign in again to verify your email.');
+  }
+  try {
+    await user.sendEmailVerification();
+  } on FirebaseAuthException catch (error) {
+    throw _authError(error, creating: false);
+  }
+}
+
 class UnavailableAccounts implements SchoolAccounts {
   UnavailableAccounts(this.school);
   final DemoSchool school;
@@ -22,10 +125,29 @@ class UnavailableAccounts implements SchoolAccounts {
   Future<LocalAccount?> restore(String sessionKey) async => null;
 
   @override
+  bool get canCreate => false;
+
+  @override
+  bool get isDemo => false;
+
+  @override
+  Future<void> resetPassword(String username) => resendVerification();
+
+  @override
+  Future<void> verifyEmail() => resendVerification();
+
+  @override
+  Future<void> resendVerification() async {
+    throw const AccountException(
+      'Could not reach Compass. Check your connection and try again.',
+    );
+  }
+
+  @override
   bool get supportsGoogle => false;
 
   @override
-  String? get googleDisplayName => null;
+  String? get displayName => null;
 
   @override
   Future<LocalAccount?> signInWithGoogle() async {
@@ -33,15 +155,15 @@ class UnavailableAccounts implements SchoolAccounts {
   }
 
   @override
-  Future<LocalAccount> finishGoogleProfile({
+  Future<LocalAccount> finishVerifiedProfile({
     required String name,
     required int grade,
   }) async {
-    throw const AccountException('Google sign-in is not available.');
+    throw const AccountException('Could not save your profile.');
   }
 
   @override
-  Future<void> cancelGoogle() async {}
+  Future<void> cancelEnrollment() async {}
 
   @override
   Future<LocalAccount> login(String username, String password) async {
@@ -80,16 +202,33 @@ class FirebaseSchoolAccounts implements SchoolAccounts {
   final FirebaseAuth auth;
   final FirebaseFirestore firestore;
   final _memory = <String, LocalAccount>{};
-  String? _googleName;
 
   @override
-  bool get supportsGoogle => true;
+  bool get canCreate => school.isRegistered;
 
   @override
-  String? get googleDisplayName => _googleName;
+  bool get isDemo => false;
 
   @override
-  Future<void> cancelGoogle() => auth.signOut();
+  Future<void> resetPassword(String username) =>
+      sendCompassPasswordReset(auth, emailFor(username));
+
+  @override
+  Future<void> verifyEmail() async {
+    await verifyCompassEmail(auth);
+  }
+
+  @override
+  Future<void> resendVerification() => resendCompassVerification(auth);
+
+  @override
+  bool get supportsGoogle => allowsGoogleSignIn;
+
+  @override
+  String? get displayName => auth.currentUser?.displayName;
+
+  @override
+  Future<void> cancelEnrollment() => auth.signOut();
 
   @override
   String emailFor(String username) => schoolEmailFor(school, username);
@@ -97,8 +236,9 @@ class FirebaseSchoolAccounts implements SchoolAccounts {
   @override
   LocalAccount? find(String sessionKey) {
     final cached = _memory[sessionKey];
-    if (cached == null) return null;
-    if (!cached.email.endsWith('@${schoolEmailDomain(school)}')) return null;
+    final user = auth.currentUser;
+    if (cached == null || user == null || cached.uid != user.uid) return null;
+    if (school.isRegistered && !_verifiedSchoolEmail(user)) return null;
     return cached;
   }
 
@@ -106,8 +246,10 @@ class FirebaseSchoolAccounts implements SchoolAccounts {
   Future<LocalAccount?> restore(String sessionKey) async {
     final user = auth.currentUser;
     if (user == null || user.email == null) return null;
+    if (school.isRegistered && !_verifiedSchoolEmail(user)) return null;
     try {
       final doc = await firestore.collection('users').doc(user.uid).get();
+      if (auth.currentUser?.uid != user.uid) return null;
       final data = doc.data();
       if (data != null) {
         final account = _accountFrom(user, data);
@@ -122,27 +264,36 @@ class FirebaseSchoolAccounts implements SchoolAccounts {
   }
 
   @override
-  Future<LocalAccount> login(String username, String password) async {
+  Future<LocalAccount?> login(String username, String password) async {
     final email = emailFor(username);
-    try {
-      final credential = await auth.signInWithEmailAndPassword(
-        email: email,
-        password: password,
-      );
-      final user = credential.user;
-      if (user == null) {
-        throw const AccountException('Could not log in. Please try again.');
+    final user = await signInToCompassWithPassword(auth, email, password);
+    return _loadOrEnroll(user);
+  }
+
+  Future<LocalAccount?> _loadOrEnroll(User user) async {
+    if (school.isRegistered && !_verifiedSchoolEmail(user)) {
+      if (_isSchoolEmail(user.email)) {
+        throw EmailVerificationRequired(user.email!, sent: false);
       }
+      await auth.signOut();
+      throw AccountException(
+        'Sign in with a verified @${schoolEmailDomain(school)} account.',
+      );
+    }
+    try {
       final doc = await firestore.collection('users').doc(user.uid).get();
       final data = doc.data();
       if (data == null) {
-        throw const AccountException(
-          'This account has no Compass profile. Use First login.',
-        );
+        if (school.isRegistered) return null;
+        await auth.signOut();
+        throw const AccountException('This school is closed to new accounts.');
       }
       final account = _accountFrom(user, data);
       if (account == null) {
-        throw const AccountException('This email belongs to a different school.');
+        await auth.signOut();
+        throw const AccountException(
+          'This email belongs to a different school.',
+        );
       }
       await _remember(account);
       return account;
@@ -164,52 +315,19 @@ class FirebaseSchoolAccounts implements SchoolAccounts {
     required String name,
     required int grade,
   }) async {
-    final email = emailFor(username);
-    validateNewAccount(password: password, name: name, grade: grade);
-    User? user;
-    try {
-      final credential = await auth.createUserWithEmailAndPassword(
-        email: email,
-        password: password,
-      );
-      user = credential.user;
-      if (user == null) {
-        throw const AccountException(
-          'Could not save your account. Please try again.',
-        );
-      }
-      final account = LocalAccount(
-        email: email,
-        name: name.trim(),
-        grade: grade,
-        uid: user.uid,
-      );
-      await user.updateDisplayName(account.name);
-      await firestore.collection('users').doc(user.uid).set({
-        'email': account.email,
-        'name': account.name,
-        'grade': account.grade,
-        'schoolId': school.id,
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
-      await _remember(account);
-      return account;
-    } on AccountException {
-      await _discard(user);
-      rethrow;
-    } on FirebaseAuthException catch (error) {
-      await _discard(user);
-      throw _authError(error, creating: true);
-    } on FirebaseException {
-      await _discard(user);
-      throw const AccountException(
-        'Could not save your account. Please try again.',
-      );
+    if (!canCreate) {
+      throw const AccountException('This school is closed to new accounts.');
     }
+    validateNewAccount(password: password, name: name, grade: grade);
+    final email = emailFor(username);
+    return createCompassPasswordAccount(auth, email, password);
   }
 
   @override
   Future<LocalAccount?> signInWithGoogle() async {
+    if (!supportsGoogle) {
+      throw const AccountException('Google sign-in is not available.');
+    }
     try {
       final provider = GoogleAuthProvider();
       final credential = kIsWeb
@@ -222,19 +340,7 @@ class FirebaseSchoolAccounts implements SchoolAccounts {
           'Google did not share an email address. Try another account.',
         );
       }
-      _googleName = user.displayName;
-      final doc = await firestore.collection('users').doc(user.uid).get();
-      final data = doc.data();
-      if (data == null) return null;
-      final account = _accountFrom(user, data);
-      if (account == null) {
-        await auth.signOut();
-        throw const AccountException(
-          'This Google account is already used at the other school.',
-        );
-      }
-      await _remember(account);
-      return account;
+      return await _loadOrEnroll(user);
     } on AccountException {
       rethrow;
     } on FirebaseAuthException catch (error) {
@@ -247,14 +353,22 @@ class FirebaseSchoolAccounts implements SchoolAccounts {
   }
 
   @override
-  Future<LocalAccount> finishGoogleProfile({
+  Future<LocalAccount> finishVerifiedProfile({
     required String name,
     required int grade,
   }) async {
-    final user = auth.currentUser;
-    final email = user?.email;
-    if (user == null || email == null) {
-      throw const AccountException('Google sign-in is not available.');
+    final user = await verifyCompassEmail(auth);
+    final email = user.email;
+    if (email == null) {
+      throw const AccountException('Verify your school email to continue.');
+    }
+    if (!school.isRegistered) {
+      throw const AccountException('This school is closed to new accounts.');
+    }
+    if (!_verifiedSchoolEmail(user)) {
+      throw AccountException(
+        'Sign in with a verified @${schoolEmailDomain(school)} account.',
+      );
     }
     if (name.trim().length < 2 || name.trim().length > 60) {
       throw const AccountException('Enter your full name (2–60 characters).');
@@ -269,16 +383,24 @@ class FirebaseSchoolAccounts implements SchoolAccounts {
       uid: user.uid,
     );
     try {
-      await user.updateDisplayName(account.name);
-      await firestore.collection('users').doc(user.uid).set({
-        'email': account.email,
-        'name': account.name,
-        'grade': account.grade,
-        'schoolId': school.id,
-        'updatedAt': FieldValue.serverTimestamp(),
+      final reference = firestore.collection('users').doc(user.uid);
+      final saved = await firestore.runTransaction((transaction) async {
+        final existing = (await transaction.get(reference)).data();
+        if (existing != null) {
+          final account = _accountFrom(user, existing);
+          if (account != null) return account;
+          throw const AccountException(
+            'This email belongs to a different school.',
+          );
+        }
+        transaction.set(reference, {
+          ...account.toPublicProfileJson(schoolId: school.id),
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+        return account;
       });
-      await _remember(account);
-      return account;
+      await _remember(saved);
+      return saved;
     } on FirebaseAuthException catch (error) {
       throw _authError(error, creating: true);
     } on FirebaseException {
@@ -292,9 +414,13 @@ class FirebaseSchoolAccounts implements SchoolAccounts {
     final schoolId = data['schoolId'] as String? ?? '';
     final email = data['email'] as String? ?? user.email ?? '';
     if (schoolId != school.id) return null;
-    final schoolEmail = email.endsWith('@${schoolEmailDomain(school)}');
-    final google = user.providerData.any((info) => info.providerId == 'google.com');
-    if (!schoolEmail && !google) return null;
+    if (school.isRegistered) {
+      if (!_verifiedSchoolEmail(user) || !_isSchoolEmail(email)) return null;
+    } else {
+      // A legacy school's membership belongs to the existing UID, including
+      // members whose Google email was outside the former school's domain.
+      if (email.toLowerCase() != user.email?.toLowerCase()) return null;
+    }
     final grade = data['grade'];
     return LocalAccount(
       email: email,
@@ -302,6 +428,17 @@ class FirebaseSchoolAccounts implements SchoolAccounts {
       grade: grade is num ? grade.toInt().clamp(9, 12) : 11,
       uid: user.uid,
     );
+  }
+
+  bool _verifiedSchoolEmail(User user) =>
+      user.emailVerified && _isSchoolEmail(user.email);
+
+  bool _isSchoolEmail(String? email) {
+    final parts = email?.split('@');
+    return parts != null &&
+        parts.length == 2 &&
+        parts.first.isNotEmpty &&
+        parts.last.toLowerCase() == schoolEmailDomain(school);
   }
 
   Future<void> _remember(LocalAccount account) async {
@@ -323,13 +460,10 @@ class FirebaseSchoolAccounts implements SchoolAccounts {
     if (raw == null) return null;
     try {
       final data = jsonDecode(raw) as Map<String, dynamic>;
-      if (data['schoolId'] != school.id) return null;
-      final account = LocalAccount(
-        email: data['email'] as String,
-        name: data['name'] as String,
-        grade: (data['grade'] as num).toInt(),
-        uid: uid,
-      );
+      final user = auth.currentUser;
+      if (user == null || user.uid != uid) return null;
+      final account = _accountFrom(user, data);
+      if (account == null) return null;
       _memory[uid] = account;
       _memory[account.email] = account;
       return account;
@@ -337,18 +471,17 @@ class FirebaseSchoolAccounts implements SchoolAccounts {
       return null;
     }
   }
-
-  Future<void> _discard(User? user) async {
-    try {
-      await user?.delete();
-    } catch (_) {}
-  }
 }
 
-AccountException _authError(FirebaseAuthException error, {required bool creating}) {
+AccountException _authError(
+  FirebaseAuthException error, {
+  required bool creating,
+}) {
   switch (error.code) {
     case 'email-already-in-use':
-      return const AccountException('This demo account already exists. Log in.');
+      return const AccountException(
+        'Sign in or set a Compass password with the password reset link.',
+      );
     case 'invalid-email':
       return const AccountException('Enter your school email username.');
     case 'wrong-password':

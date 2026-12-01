@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_ui.dart';
 import 'activity_pages.dart';
+import 'compass_backdrop.dart';
 import 'community_feed.dart';
 import 'community_models.dart';
 import 'community_profile.dart';
@@ -55,6 +56,7 @@ class PreviewShell extends StatefulWidget {
     required this.community,
     required this.accountEmail,
     required this.onLogout,
+    this.onRequestDeletion,
     required this.localPreferences,
     required this.initialSaved,
   });
@@ -76,6 +78,7 @@ class PreviewShell extends StatefulWidget {
   final CommunityController community;
   final String accountEmail;
   final Future<void> Function() onLogout;
+  final Future<void> Function(String receipt)? onRequestDeletion;
   final SharedPreferencesAsync localPreferences;
   final Map<String, Object?> initialSaved;
   @override
@@ -140,12 +143,14 @@ class _PreviewShellState extends State<PreviewShell>
         context,
         schoolName: shortSchoolName(widget.school),
         repository: remote.friends,
+        moderation: remote.moderation,
         onOpenChat: (context, uid, name) =>
             openSchoolConversation(
               context,
               chat: remote.chat,
               peerId: uid,
               peerName: name,
+              moderation: remote.moderation,
             ),
       );
     }
@@ -167,6 +172,7 @@ class _PreviewShellState extends State<PreviewShell>
         themeMode: widget.themeMode,
         onChangeTheme: widget.onChangeTheme,
         onLogout: widget.onLogout,
+        onRequestDeletion: widget.onRequestDeletion,
         onSwitchSchool: widget.onSwitchSchool,
         cloudBacked: CompassScope.maybeOf(context) != null,
         onOpenFriends: CompassScope.maybeOf(context) == null
@@ -191,7 +197,8 @@ class _PreviewShellState extends State<PreviewShell>
           onRefreshPhotos: remote == null
               ? null
               : () => remote.refreshPosts(force: true),
-          publishGalleryPost: remote?.publishGalleryPost,
+          submitGalleryPost: remote?.submitGalleryPost,
+          gallerySubmissions: remote?.gallerySubmissions,
           newcomerSection: _FirstWeek(
             onCalendar: () => _select(_Destination.courses),
             onAdviser: () => openFacultyDirectory(
@@ -227,6 +234,7 @@ class _PreviewShellState extends State<PreviewShell>
             : SchoolChatPage(
                 friends: remote.friends,
                 chat: remote.chat,
+                moderation: remote.moderation,
                 onAddFriend: () => _openFriends(context),
               ),
         _Destination.courses => DemoAcademicsPage(
@@ -260,7 +268,9 @@ class _PreviewShellState extends State<PreviewShell>
         builder: (context, size) {
           final wide = size.maxWidth >= 820;
           final scaffold = Scaffold(
+            backgroundColor: Colors.transparent,
             appBar: AppBar(
+              backgroundColor: Colors.transparent,
               leadingWidth: 64,
               leading: IconButton(
                 tooltip: 'Personal center',
@@ -337,36 +347,42 @@ class _PreviewShellState extends State<PreviewShell>
               );
               // Keep the same brand elements mounted through the last frame.
               // Only the page behind them fades in; no header replacement.
-              return Stack(
-                children: [
-                  IgnorePointer(
-                    ignoring: phase < 1,
-                    child: ExcludeSemantics(
-                      excluding: phase < 1,
-                      child: child!,
-                    ),
-                  ),
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: ColoredBox(
-                        color: colors.surface.withValues(
-                          alpha: 1 - contentOpacity,
+              return ColoredBox(
+                color: colors.surface,
+                child: CompassBackdrop.school(
+                  schoolColor: widget.school.brandColor,
+                  child: Stack(
+                    children: [
+                      IgnorePointer(
+                        ignoring: phase < 1,
+                        child: ExcludeSemantics(
+                          excluding: phase < 1,
+                          child: child!,
                         ),
                       ),
-                    ),
-                  ),
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: SchoolArrivalBrand(
-                        school: widget.school,
-                        phase: phase,
-                        toolbarCenterY:
-                            MediaQuery.paddingOf(context).top +
-                            kToolbarHeight / 2,
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: ColoredBox(
+                            color: colors.surface.withValues(
+                              alpha: 1 - contentOpacity,
+                            ),
+                          ),
+                        ),
                       ),
-                    ),
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: SchoolArrivalBrand(
+                            school: widget.school,
+                            phase: phase,
+                            toolbarCenterY:
+                                MediaQuery.paddingOf(context).top +
+                                kToolbarHeight / 2,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               );
             },
           );
