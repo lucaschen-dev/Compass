@@ -89,20 +89,25 @@ void main() {
   for (final brightness in Brightness.values) {
     for (final width in [390.0, 1120.0]) {
       testWidgets(
-        'school application requires a same-domain contact email (${brightness.name}, ${width.toInt()}px)',
+        'school application validates the draft before verification (${brightness.name}, ${width.toInt()}px)',
         (tester) async {
           tester.view.physicalSize = Size(width, 700);
           tester.view.devicePixelRatio = 1;
           addTearDown(tester.view.resetPhysicalSize);
           addTearDown(tester.view.resetDevicePixelRatio);
           final drafts = <SchoolApplicationDraft>[];
+          final verificationEmails = <String?>[];
+          var verified = false;
           await tester.pumpWidget(
             MaterialApp(
               theme: localCompassTheme(brightness),
               home: SchoolRegistrationPage(
                 loadApplication: () async => null,
                 submit: (draft) async => drafts.add(draft),
-                verifiedApplicantEmail: 'casey@harbor.edu',
+                verifyApplicant: (email) async {
+                  verificationEmails.add(email);
+                  return verified;
+                },
                 pickLogo: () async => _logo,
                 pickCatalogue: () async => (
                   name: 'Harbor Courses.pdf',
@@ -112,6 +117,8 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
+          expect(find.text('School name'), findsOne);
+          expect(verificationEmails, isEmpty);
 
           await _enter(tester, 'School name', '  Harbor Academy  ');
           await _enter(tester, 'School email domain', 'HARBOR.EDU');
@@ -119,10 +126,12 @@ void main() {
           await _enter(tester, 'School contact email', 'office@other.edu');
           await _enter(tester, 'School color (optional)', '164a73');
           await _enter(tester, 'Your full name', 'Casey Morgan');
+          await _enter(tester, 'Your email', 'Casey@harbor.edu');
           await _enter(tester, 'Your role at the school', 'Dean');
           await _tap(tester, find.text('Submit for review'));
 
           expect(drafts, isEmpty);
+          expect(verificationEmails, isEmpty);
           expect(
             find.text('Use an email from the school domain above.'),
             findsOne,
@@ -131,6 +140,7 @@ void main() {
           await _tap(tester, find.text('Submit for review'));
 
           expect(drafts, isEmpty);
+          expect(verificationEmails, isEmpty);
           expect(
             find.textContaining('Confirm that your school uses WebCal.'),
             findsOne,
@@ -155,7 +165,16 @@ void main() {
             );
           }
           await _tap(tester, find.text('Submit for review'));
+          expect(verificationEmails, ['casey@harbor.edu']);
+          expect(drafts, isEmpty);
+          expect(find.text('School name'), findsOne);
+          expect(find.text('Logo attached'), findsOne);
+          expect(find.text('Harbor Courses.pdf'), findsOne);
 
+          verified = true;
+          await _tap(tester, find.text('Submit for review'));
+
+          expect(verificationEmails, ['casey@harbor.edu', 'casey@harbor.edu']);
           expect(drafts.single.schoolName, 'Harbor Academy');
           expect(drafts.single.emailDomain, 'harbor.edu');
           expect(drafts.single.contactEmail, 'office@harbor.edu');

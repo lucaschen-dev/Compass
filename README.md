@@ -4,7 +4,7 @@ Compass is a Flutter school community app. The hosted preview is available at [C
 
 ## Experience
 
-- The welcome screen opens **Find Your School**, a searchable list of approved schools. Pick a school to sign in. The picker also has a **Register** link for verified applicants. Approved schools display their uploaded logo and chosen color.
+- The welcome screen opens **Find Your School**, a searchable list of approved schools. Pick a school to sign in. **Register** opens the school application form, with email verification at submission. Approved schools display their uploaded logo and chosen color.
 - Learners join approved schools by verifying their school email and completing name and grade onboarding. The iPhone and Mac apps use a Compass password. School administrators can enable Google sign-in on the web for verified school email addresses. Existing Google users can use **Forgot password** to set a Compass password for the same account. Sessions survive refresh.
 - A school arrival animation fades in Compass and the school mark, then moves both into the Home header. The same brand elements remain mounted in the header, with stable type and color throughout the movement. Reduced-motion preferences are respected.
 - Four destinations: **Home**, **Guide**, **Chat**, and **Courses**. Desktop navigation highlights the entire icon-and-label row. The personal center is at the upper left. Appearance settings live inside the personal center.

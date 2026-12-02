@@ -12,6 +12,7 @@ Future<bool> openExistingAccountSignIn(
   Future<void> Function()? onVerify,
   Future<void> Function()? onResendVerification,
   Widget? pendingAccountActions,
+  String? emailToVerify,
 }) async =>
     await Navigator.of(context).push<bool>(
       MaterialPageRoute(
@@ -23,6 +24,7 @@ Future<bool> openExistingAccountSignIn(
           onVerify: onVerify,
           onResendVerification: onResendVerification,
           pendingAccountActions: pendingAccountActions,
+          emailToVerify: emailToVerify,
         ),
       ),
     ) ??
@@ -38,6 +40,7 @@ class ExistingAccountSignIn extends StatefulWidget {
     this.onVerify,
     this.onResendVerification,
     this.pendingAccountActions,
+    this.emailToVerify,
   });
 
   final Future<void> Function(String email, String password) onPassword;
@@ -47,6 +50,7 @@ class ExistingAccountSignIn extends StatefulWidget {
   final Future<void> Function()? onVerify;
   final Future<void> Function()? onResendVerification;
   final Widget? pendingAccountActions;
+  final String? emailToVerify;
 
   @override
   State<ExistingAccountSignIn> createState() => _ExistingAccountSignInState();
@@ -57,10 +61,10 @@ enum _SignInMethod { password, google, reset, verify, resend }
 class _ExistingAccountSignInState extends State<ExistingAccountSignIn> {
   static final _emailPattern = RegExp(r'^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$');
   final _formKey = GlobalKey<FormState>();
-  final _email = TextEditingController();
+  late final _email = TextEditingController(text: widget.emailToVerify);
   final _password = TextEditingController();
   bool _hidePassword = true;
-  bool _creating = false;
+  late bool _creating = widget.emailToVerify != null && widget.onCreate != null;
   String? _verificationMessage;
   _SignInMethod? _method;
 
@@ -147,7 +151,11 @@ class _ExistingAccountSignInState extends State<ExistingAccountSignIn> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: Text(_creating ? 'Create Compass account' : 'Sign in'),
+      title: Text(
+        widget.emailToVerify != null
+            ? 'Verify your email'
+            : (_creating ? 'Create Compass account' : 'Sign in'),
+      ),
     ),
     body: SafeArea(
       top: false,
@@ -161,6 +169,7 @@ class _ExistingAccountSignInState extends State<ExistingAccountSignIn> {
                   TextFormField(
                     controller: _email,
                     enabled: _method == null,
+                    readOnly: widget.emailToVerify != null,
                     textInputAction: TextInputAction.next,
                     keyboardType: TextInputType.emailAddress,
                     autofillHints: const [AutofillHints.email],
@@ -181,7 +190,9 @@ class _ExistingAccountSignInState extends State<ExistingAccountSignIn> {
                     obscureText: _hidePassword,
                     onFieldSubmitted: (_) => _withPassword(),
                     decoration: InputDecoration(
-                      labelText: 'Password',
+                      labelText: _creating && widget.emailToVerify != null
+                          ? 'Choose a Compass password'
+                          : 'Password',
                       suffixIcon: IconButton(
                         onPressed: () =>
                             setState(() => _hidePassword = !_hidePassword),
@@ -203,7 +214,11 @@ class _ExistingAccountSignInState extends State<ExistingAccountSignIn> {
                     onPressed: _method == null ? _withPassword : null,
                     child: _buttonLabel(
                       _SignInMethod.password,
-                      _creating ? 'Create account' : 'Sign in',
+                      _creating
+                          ? (widget.emailToVerify == null
+                                ? 'Create account'
+                                : 'Send verification email')
+                          : 'Sign in',
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -236,7 +251,9 @@ class _ExistingAccountSignInState extends State<ExistingAccountSignIn> {
                       child: Text(
                         _creating
                             ? 'I already have an account'
-                            : 'Create Compass account',
+                            : (widget.emailToVerify == null
+                                  ? 'Create Compass account'
+                                  : 'Send a verification email'),
                       ),
                     ),
                 ],

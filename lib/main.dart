@@ -320,54 +320,80 @@ class _CompassAppState extends State<CompassApp> {
     return true;
   }
 
+  Future<bool> _verifyRegistrationAccount(
+    BuildContext context, {
+    String? applicantEmail,
+  }) async {
+    final auth = FirebaseAuth.instance;
+    bool matchesApplicant(User? user) =>
+        user?.emailVerified == true &&
+        (applicantEmail == null ||
+            user?.email?.toLowerCase() == applicantEmail.toLowerCase());
+
+    if (matchesApplicant(auth.currentUser)) return true;
+    final verified = await openExistingAccountSignIn(
+      context,
+      emailToVerify: applicantEmail,
+      onPassword: (email, password) async {
+        await signInToCompassWithPassword(auth, email, password);
+        await verifyCompassEmail(auth);
+      },
+      onCreate: applicantEmail == null
+          ? null
+          : (email, password) =>
+                createCompassPasswordAccount(auth, email, password),
+      onPasswordReset: (email) => sendCompassPasswordReset(auth, email),
+      onVerify: () async => verifyCompassEmail(auth),
+      onResendVerification: () => resendCompassVerification(auth),
+      pendingAccountActions: _unlinkedAccountActions(context),
+    );
+    return verified && matchesApplicant(auth.currentUser);
+  }
+
+  Future<void> _reviewSchoolApplications(BuildContext context) async {
+    if (!await _verifyRegistrationAccount(context) || !context.mounted) return;
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+    // App Review accounts still open their unlisted school.
+    if (_account == null &&
+        await _enterExistingAccount(user, reviewOnly: true)) {
+      if (context.mounted) {
+        Navigator.of(context).popUntil((route) => route.isFirst);
+      }
+      return;
+    }
+    if (!context.mounted ||
+        FirebaseAuth.instance.currentUser?.uid != user.uid) {
+      return;
+    }
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => SchoolApplicationsPage(repository: _registration),
+      ),
+    );
+  }
+
   Future<void> _registerSchool(BuildContext context) async {
     final auth = FirebaseAuth.instance;
-    final needsSignIn = auth.currentUser?.emailVerified != true;
-    if (needsSignIn) {
-      final verified = await openExistingAccountSignIn(
-        context,
-        onPassword: (email, password) async {
-          await signInToCompassWithPassword(auth, email, password);
-          await verifyCompassEmail(auth);
-        },
-        onCreate: (email, password) =>
-            createCompassPasswordAccount(auth, email, password),
-        onPasswordReset: (email) => sendCompassPasswordReset(auth, email),
-        onVerify: () async => verifyCompassEmail(auth),
-        onResendVerification: () => resendCompassVerification(auth),
-        pendingAccountActions: _unlinkedAccountActions(context),
-      );
-      if (!verified || !context.mounted) return;
-    }
-    final user = auth.currentUser;
-    if (user == null) return;
-    // Review credentials belong to an isolated, unlisted school.
-    if (needsSignIn && _account == null) {
-      final entered = await _enterExistingAccount(user, reviewOnly: true);
-      if (!context.mounted) return;
-      if (entered) {
-        Navigator.of(context).popUntil((route) => route.isFirst);
-        return;
-      }
-    }
     final repository = _registration;
-    final canReview = await repository.canReviewApplications();
-    if (!context.mounted || auth.currentUser?.uid != user.uid) return;
+    final user = auth.currentUser;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (applicationContext) => SchoolRegistrationPage(
-          verifiedApplicantEmail: user.email,
-          accountActions: _unlinkedAccountActions(applicationContext),
-          loadApplication: repository.loadMyApplication,
-          submit: repository.submitApplication,
-          onReviewApplications: canReview
-              ? () => Navigator.of(applicationContext).push<void>(
-                  MaterialPageRoute(
-                    builder: (_) =>
-                        SchoolApplicationsPage(repository: repository),
-                  ),
-                )
+          verifiedApplicantEmail: user?.emailVerified == true
+              ? user?.email
               : null,
+          accountActions: _unlinkedAccountActions(applicationContext),
+          loadApplication: () async => auth.currentUser?.emailVerified == true
+              ? repository.loadMyApplication()
+              : null,
+          verifyApplicant: (email) => _verifyRegistrationAccount(
+            applicationContext,
+            applicantEmail: email,
+          ),
+          submit: repository.submitApplication,
+          onReviewApplications: () =>
+              _reviewSchoolApplications(applicationContext),
         ),
       ),
     );

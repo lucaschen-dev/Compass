@@ -17,6 +17,7 @@ class SchoolRegistrationPage extends StatefulWidget {
     required this.submit,
     this.initialContactEmail,
     this.verifiedApplicantEmail,
+    this.verifyApplicant,
     this.accountActions,
     this.onReviewApplications,
     this.pickLogo = _pickLogoFile,
@@ -27,8 +28,9 @@ class SchoolRegistrationPage extends StatefulWidget {
   final Future<void> Function(SchoolApplicationDraft) submit;
   final String? initialContactEmail;
   final String? verifiedApplicantEmail;
+  final Future<bool> Function(String? email)? verifyApplicant;
   final Widget? accountActions;
-  final VoidCallback? onReviewApplications;
+  final Future<void> Function()? onReviewApplications;
   final Future<Uint8List?> Function() pickLogo;
   final Future<SchoolCatalogueFile?> Function() pickCatalogue;
 
@@ -40,7 +42,7 @@ class _SchoolRegistrationPageState extends State<SchoolRegistrationPage> {
   static final _domainPattern = RegExp(
     r'^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$',
   );
-  static final _emailPattern = RegExp(r'^[^\s@<>]+@[a-z0-9.-]+$');
+  static final _emailPattern = RegExp(r'^[^\s@<>]+@[a-z0-9.-]+\.[a-z]{2,63}$');
   static final _colorPattern = RegExp(r'^#?[0-9a-fA-F]{6}$');
 
   final _formKey = GlobalKey<FormState>();
@@ -48,6 +50,7 @@ class _SchoolRegistrationPageState extends State<SchoolRegistrationPage> {
   final _location = TextEditingController();
   final _domain = TextEditingController();
   final _applicantName = TextEditingController();
+  final _applicantEmail = TextEditingController();
   final _role = TextEditingController();
   final _contactName = TextEditingController();
   final _contact = TextEditingController();
@@ -60,6 +63,9 @@ class _SchoolRegistrationPageState extends State<SchoolRegistrationPage> {
   String? _requirementsError;
   bool _pickingAttachment = false;
   bool _submitting = false;
+  bool _openingAccountView = false;
+
+  bool get _busy => _pickingAttachment || _submitting || _openingAccountView;
 
   @override
   void initState() {
@@ -74,6 +80,7 @@ class _SchoolRegistrationPageState extends State<SchoolRegistrationPage> {
     _location.dispose();
     _domain.dispose();
     _applicantName.dispose();
+    _applicantEmail.dispose();
     _role.dispose();
     _contactName.dispose();
     _contact.dispose();
@@ -115,7 +122,7 @@ class _SchoolRegistrationPageState extends State<SchoolRegistrationPage> {
   }
 
   Future<void> _submit() async {
-    if (_submitting || _pickingAttachment) return;
+    if (_busy) return;
     final valid = _formKey.currentState?.validate() == true;
     final logo = _logo;
     final catalogue = _catalogue;
@@ -149,6 +156,12 @@ class _SchoolRegistrationPageState extends State<SchoolRegistrationPage> {
     );
     setState(() => _submitting = true);
     try {
+      if (widget.verifyApplicant case final verify?) {
+        final email =
+            widget.verifiedApplicantEmail ??
+            _applicantEmail.text.trim().toLowerCase();
+        if (!await verify(email) || !mounted) return;
+      }
       await widget.submit(draft);
       if (mounted) setState(() => _submittedSchool = draft.schoolName);
     } on SchoolRegistrationException catch (error) {
@@ -172,11 +185,34 @@ class _SchoolRegistrationPageState extends State<SchoolRegistrationPage> {
     }
   }
 
+  Future<void> _openAccountView(Future<void> Function() open) async {
+    if (_busy) return;
+    setState(() => _openingAccountView = true);
+    try {
+      await open();
+    } catch (_) {
+      if (mounted) showAppError(context, 'Could not open applications.');
+    } finally {
+      if (mounted) setState(() => _openingAccountView = false);
+    }
+  }
+
+  Future<void> _checkStatus() async {
+    if (!await widget.verifyApplicant!(null) || !mounted) return;
+    final application = await widget.loadApplication();
+    if (!mounted) return;
+    if (application == null) {
+      showAppError(context, 'No application found for this email.');
+      return;
+    }
+    setState(() => _application = Future.value(application));
+  }
+
   Future<void> _pickAttachment<T>(
     Future<T?> Function() pick,
     void Function(T) store,
   ) async {
-    if (_pickingAttachment || _submitting) return;
+    if (_busy) return;
     setState(() => _pickingAttachment = true);
     try {
       final file = await pick();
@@ -206,7 +242,7 @@ class _SchoolRegistrationPageState extends State<SchoolRegistrationPage> {
     Widget? suffix,
   }) => TextFormField(
     controller: controller,
-    enabled: !_submitting,
+    enabled: !_submitting && !_openingAccountView,
     textCapitalization: capitalization,
     textInputAction: TextInputAction.next,
     keyboardType: keyboardType,
@@ -320,7 +356,7 @@ class _SchoolRegistrationPageState extends State<SchoolRegistrationPage> {
         ? null
         : Text(fileName, maxLines: 1, overflow: TextOverflow.ellipsis),
     trailing: TextButton(
-      onPressed: _pickingAttachment || _submitting ? null : onPressed,
+      onPressed: _busy ? null : onPressed,
       child: Text(fileName == null ? 'Choose' : 'Replace'),
     ),
   );
@@ -392,6 +428,21 @@ class _SchoolRegistrationPageState extends State<SchoolRegistrationPage> {
           limit: 80,
           validator: _required,
         ),
+        if (widget.verifiedApplicantEmail == null &&
+            widget.verifyApplicant != null) ...[
+          const SizedBox(height: 14),
+          _field(
+            controller: _applicantEmail,
+            label: 'Your email',
+            limit: 254,
+            keyboardType: TextInputType.emailAddress,
+            capitalization: TextCapitalization.none,
+            validator: (value) =>
+                _emailPattern.hasMatch((value ?? '').trim().toLowerCase())
+                ? null
+                : 'Enter your email address.',
+          ),
+        ],
         const SizedBox(height: 14),
         _field(
           controller: _role,
@@ -404,7 +455,7 @@ class _SchoolRegistrationPageState extends State<SchoolRegistrationPage> {
           value: _webcalConfirmed,
           contentPadding: EdgeInsets.zero,
           controlAffinity: ListTileControlAffinity.leading,
-          onChanged: _submitting
+          onChanged: _submitting || _openingAccountView
               ? null
               : (confirmed) => setState(() {
                   _webcalConfirmed = confirmed ?? false;
@@ -458,7 +509,7 @@ class _SchoolRegistrationPageState extends State<SchoolRegistrationPage> {
         ],
         const SizedBox(height: 24),
         FilledButton(
-          onPressed: _submitting || _pickingAttachment ? null : _submit,
+          onPressed: _busy ? null : _submit,
           child: _submitting
               ? const SizedBox.square(
                   dimension: 18,
@@ -469,6 +520,12 @@ class _SchoolRegistrationPageState extends State<SchoolRegistrationPage> {
                 )
               : const Text('Submit for review'),
         ),
+        if (widget.verifiedApplicantEmail == null &&
+            widget.verifyApplicant != null)
+          TextButton(
+            onPressed: _busy ? null : () => _openAccountView(_checkStatus),
+            child: const Text('Check application status'),
+          ),
         ?widget.accountActions,
       ],
     ),
@@ -481,9 +538,9 @@ class _SchoolRegistrationPageState extends State<SchoolRegistrationPage> {
       appBar: AppBar(
         title: const Text('Register a school'),
         actions: [
-          if (widget.onReviewApplications != null)
+          if (widget.onReviewApplications case final openReview?)
             TextButton(
-              onPressed: widget.onReviewApplications,
+              onPressed: _busy ? null : () => _openAccountView(openReview),
               child: const Text('Applications'),
             ),
         ],

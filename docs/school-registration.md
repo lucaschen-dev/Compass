@@ -1,12 +1,12 @@
 # School registration and review
 
-Start at **Find Your School**. Select an approved school to sign in or select **Register** at the bottom to submit an application. Compass verifies the applicant's account email through Firebase. The form accepts the applicant's name, school name, school email domain, theme color, teacher contact name and school email, WebCal confirmation, a logo, and a course catalogue PDF. School logos accept PNG and JPEG files up to 256 KiB. Catalogues accept PDFs up to 6 MiB.
+Start at **Find Your School**. Select an approved school to sign in or select **Register** at the bottom to open the school application form. The form accepts the applicant's name and email, school name, school email domain, theme color, teacher contact name and school email, WebCal confirmation, a logo, and a course catalogue PDF. Compass verifies the applicant's email at submission through Firebase. School logos accept PNG and JPEG files up to 256 KiB. Catalogues accept PDFs up to 6 MiB.
 
 Enable **Email/Password** under Authentication → Sign-in method in Firebase Console. The sign-up and reset flows use the built-in verification and password-reset emails on Spark. In Authentication → Templates, configure the supported sender and subject fields and verify delivery to a test school mailbox.
 
 ## Review applications
 
-Platform reviewers open **Find Your School → Applications** and sign in with their verified Compass account. To grant an account reviewer access, a trusted operator can use existing Google Cloud application-default credentials from the repository root.
+Platform reviewers open **Find Your School → Register → Applications** and sign in with their verified Compass account. To grant an account reviewer access, a trusted operator can use existing Google Cloud application-default credentials from the repository root.
 
 ```sh
 npm --prefix functions ci
