@@ -827,12 +827,6 @@ class _PostDetailState extends State<PostDetail> {
   Future<void> _sendComment(CommunityPost post) async {
     final text = _reply.text.trim();
     if (text.isEmpty || _busy) return;
-    final blocked = await TextModeration.blockReason(text);
-    if (!mounted) return;
-    if (blocked != null) {
-      showAppError(context, blocked);
-      return;
-    }
     final community = widget.community;
     if (community.moderation != null && !communityTextAllowed(text)) {
       showAppError(context, communityTextWarning);
@@ -840,6 +834,12 @@ class _PostDetailState extends State<PostDetail> {
     }
     setState(() => _busy = true);
     try {
+      final blocked = await TextModeration.blockReason(text);
+      if (!mounted) return;
+      if (blocked != null) {
+        showAppError(context, blocked);
+        return;
+      }
       await community.change(
         () => community.posts = [
           for (final entry in community.posts)
