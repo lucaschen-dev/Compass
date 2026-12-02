@@ -74,7 +74,9 @@ ui-emulator-*.log
 
 # Hosted calendar gateway
 /server/node_modules/
-/server/.wrangler/
+.wrangler/
+.dev.vars
+.dev.vars.*
 /server/.vite/
 /functions/node_modules/
 /functions/.secret.local

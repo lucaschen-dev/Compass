@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../local_accounts.dart';
@@ -57,10 +59,12 @@ Future<Never> createCompassPasswordAccount(
     );
   }
   try {
-    await user.sendEmailVerification();
+    await _sendCompassVerification(user);
   } on FirebaseAuthException {
     // Keep verification available when the account was created but the email
     // request failed. The user can resend it without making another account.
+    throw EmailVerificationRequired(email, sent: false);
+  } on AccountException {
     throw EmailVerificationRequired(email, sent: false);
   }
   throw EmailVerificationRequired(email, sent: true);
@@ -105,9 +109,69 @@ Future<void> resendCompassVerification(FirebaseAuth auth) async {
     throw const AccountException('Sign in again to verify your email.');
   }
   try {
-    await user.sendEmailVerification();
+    await _sendCompassVerification(user);
   } on FirebaseAuthException catch (error) {
     throw _authError(error, creating: false);
+  }
+}
+
+const _verificationEndpoint = String.fromEnvironment(
+  'COMPASS_VERIFICATION_ENDPOINT',
+  defaultValue: kReleaseMode
+      ? 'https://compass-email.lucasinus.workers.dev/api/verify-email'
+      : '',
+);
+
+Future<void> _sendCompassVerification(User user) async {
+  if (_verificationEndpoint.isEmpty) {
+    await user.sendEmailVerification();
+    return;
+  }
+
+  const unavailable = AccountException(
+    'Could not send the verification email. Please try again.',
+  );
+  final endpoint = Uri.tryParse(_verificationEndpoint);
+  if (endpoint == null ||
+      endpoint.scheme != 'https' ||
+      endpoint.host.isEmpty ||
+      endpoint.userInfo.isNotEmpty) {
+    throw unavailable;
+  }
+
+  final token = await user.getIdToken();
+  if (token == null || token.isEmpty) {
+    throw const AccountException('Sign in again to verify your email.');
+  }
+  final request = http.Request('POST', endpoint)
+    ..followRedirects = false
+    ..headers['Authorization'] = 'Bearer $token';
+  final http.Response response;
+  try {
+    response = await request
+        .send()
+        .then(http.Response.fromStream)
+        .timeout(const Duration(seconds: 30));
+  } on TimeoutException {
+    throw unavailable;
+  } on http.ClientException {
+    throw unavailable;
+  }
+  switch (response.statusCode) {
+    case 204:
+      return;
+    case 401:
+      throw const AccountException('Sign in again to verify your email.');
+    case 409:
+      throw const AccountException(
+        'Your email is already verified. Select “I verified my email” to continue.',
+      );
+    case 429:
+      throw const AccountException(
+        'Wait a minute before requesting another verification email.',
+      );
+    default:
+      throw unavailable;
   }
 }
 

@@ -1,0 +1,14 @@
+{
+  "verify": {
+    "subject": "Verify your Compass email",
+    "lead": "Welcome to Compass!",
+    "detail": "Thank you for signing up for Compass. To confirm your account, please click the button below.",
+    "actionLabel": "Verify email"
+  },
+  "reset": {
+    "subject": "Reset your Compass password",
+    "lead": "Reset your Compass password",
+    "detail": "Use the link below to choose a new password.",
+    "actionLabel": "Reset password"
+  }
+}

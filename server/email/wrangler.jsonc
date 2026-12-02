@@ -1,0 +1,19 @@
+{
+  "name": "compass-email",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-09",
+  "workers_dev": true,
+  "preview_urls": false,
+  "rules": [{ "type": "Data", "globs": ["**/*.png", "**/*.ttf"], "fallthrough": true }],
+  "ratelimits": [
+    { "name": "EMAIL_IP_LIMIT", "namespace_id": "101", "simple": { "limit": 40, "period": 60 } },
+    { "name": "EMAIL_ACCOUNT_LIMIT", "namespace_id": "102", "simple": { "limit": 1, "period": 60 } }
+  ],
+  "vars": {
+    "FIREBASE_PROJECT_ID": "compass-database-480ea",
+    "FIREBASE_API_KEY": "AIzaSyBkod--3oAbXOS3hS2rTzqfPAlnpsNAVCQ",
+    "COMPASS_WEB_ORIGIN": "https://compass-lucas.lucasinus.chatgpt.site",
+    "EMAIL_ASSET_ORIGIN": "https://compass-email.lucasinus.workers.dev",
+    "EMAIL_FROM": "Compass <noreply@lucas.school>"
+  }
+}

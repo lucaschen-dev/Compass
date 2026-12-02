@@ -5,7 +5,7 @@
   "scripts": {
     "build": "vite build",
     "dev": "vite --host 127.0.0.1 --port 8767",
-    "test": "node --test calendar_worker.test.js"
+    "test": "node --test calendar_worker.test.js email/verification.test.js"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "1.68.0",
