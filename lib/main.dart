@@ -998,6 +998,10 @@ class _SchoolPickerState extends State<_SchoolPicker> {
   }
 
   Widget _catalog(BuildContext context, List<DemoSchool> schools) {
+    final theme = Theme.of(context);
+    final secondaryText = theme.textTheme.bodyMedium?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
     final results =
         schools
             .where(
@@ -1012,10 +1016,7 @@ class _SchoolPickerState extends State<_SchoolPicker> {
     return ContentColumn(
       maxWidth: 560,
       children: [
-        Text(
-          'Find your school',
-          style: Theme.of(context).textTheme.headlineLarge,
-        ),
+        Text('Find your school', style: theme.textTheme.headlineLarge),
         const SizedBox(height: 28),
         TextField(
           decoration: const InputDecoration(
@@ -1031,6 +1032,8 @@ class _SchoolPickerState extends State<_SchoolPicker> {
             widget.production && schools.isEmpty
                 ? 'No approved schools yet.'
                 : 'No schools found.',
+            textAlign: TextAlign.center,
+            style: secondaryText,
           ),
         for (var i = 0; i < results.length; i++) ...[
           if (i == 0 || results[i].name[0] != results[i - 1].name[0])
@@ -1058,15 +1061,25 @@ class _SchoolPickerState extends State<_SchoolPicker> {
           ),
         ],
         if (widget.production) ...[
-          const SizedBox(height: 32),
-          const Divider(),
-          const SizedBox(height: 12),
-          const Text('Contact your school admin to register your school.'),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton(
-              onPressed: widget.onRegister == null ? null : _register,
-              child: const Text('Register'),
+          SizedBox(height: results.isEmpty ? 20 : 32),
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 380),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'Contact your school admin to register your school.',
+                    textAlign: TextAlign.center,
+                    style: secondaryText,
+                  ),
+                  const SizedBox(height: 8),
+                  TextButton(
+                    onPressed: widget.onRegister == null ? null : _register,
+                    child: const Text('Register'),
+                  ),
+                ],
+              ),
             ),
           ),
         ],

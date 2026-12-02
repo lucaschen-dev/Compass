@@ -1,6 +1,7 @@
 import 'package:compass_flutter/main.dart';
 import 'package:compass_flutter/src/data/school_registry.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart' show Size, TextField;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
@@ -70,6 +71,42 @@ void main() {
     expect(find.text('Alderline'), findsNothing);
     expect(find.text('Cedarbrook'), findsNothing);
   });
+
+  for (final theme in ['light', 'dark']) {
+    for (final width in [390.0, 1120.0]) {
+      testWidgets(
+        'school registration footer is centered at $width in $theme',
+        (tester) async {
+          tester.view.physicalSize = Size(width, 760);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          await tester.pumpWidget(
+            CompassApp(
+              preferences: SharedPreferencesAsync(),
+              saved: {'compass.preview.theme': theme},
+              schoolRegistry: const _TestRegistry([]),
+            ),
+          );
+          await tester.tap(find.text('Find Your School'));
+          await tester.pumpAndSettle();
+
+          final centerX = tester.getCenter(find.byType(TextField)).dx;
+          final hint = find.text(
+            'Contact your school admin to register your school.',
+          );
+          final register = find.text('Register');
+          expect(tester.getCenter(hint).dx, closeTo(centerX, 0.5));
+          expect(tester.getCenter(register).dx, closeTo(centerX, 0.5));
+          expect(
+            tester.getTopLeft(register).dy,
+            greaterThan(tester.getBottomLeft(hint).dy),
+          );
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
 }
 
 class _TestRegistry implements SchoolRegistry {
