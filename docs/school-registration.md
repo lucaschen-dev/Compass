@@ -2,7 +2,7 @@
 
 Start at **Find Your School**. Students select an approved school to sign in. **Register** opens the school application form. Enter your school name, your name, and your school email. If someone else is the school contact, select **Use a different school contact** and give their name and school email. Compass uses the school contact's email domain for student sign-in. Role, location, and school color are optional. Confirm WebCal and attach the school logo and course catalogue PDF before submitting.
 
-Applicants verify their email when they submit. Existing Compass users can sign in or reset their password using the same address. Enable **Email/Password** under Authentication → Sign-in method in Firebase Console. Production verification emails use the Compass verification Worker. Password reset emails use Firebase Auth.
+Applicants verify their email when they submit. Existing Compass users can sign in or reset their password using the same address. Enable **Email/Password** under Authentication → Sign-in method in Firebase Console. Production verification and password reset emails use the Compass email Worker and link to Firebase's public account pages.
 
 ## Review applications
 

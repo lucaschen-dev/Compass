@@ -7,7 +7,9 @@
   "rules": [{ "type": "Data", "globs": ["**/*.png", "**/*.ttf"], "fallthrough": true }],
   "ratelimits": [
     { "name": "EMAIL_IP_LIMIT", "namespace_id": "101", "simple": { "limit": 40, "period": 60 } },
-    { "name": "EMAIL_ACCOUNT_LIMIT", "namespace_id": "102", "simple": { "limit": 1, "period": 60 } }
+    { "name": "EMAIL_ACCOUNT_LIMIT", "namespace_id": "102", "simple": { "limit": 1, "period": 60 } },
+    { "name": "RESET_IP_LIMIT", "namespace_id": "103", "simple": { "limit": 10, "period": 60 } },
+    { "name": "RESET_ADDRESS_LIMIT", "namespace_id": "104", "simple": { "limit": 1, "period": 60 } }
   ],
   "vars": {
     "FIREBASE_PROJECT_ID": "compass-database-480ea",

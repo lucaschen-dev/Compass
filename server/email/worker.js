@@ -3,9 +3,9 @@ import interFont from '../../assets/fonts/Inter.ttf';
 import interLicense from '../../assets/fonts/Inter-OFL.txt';
 import template from './verify-email.html';
 import copy from './account-email-copy.json';
-import { createVerificationHandler } from './verification.js';
+import { createAccountEmailHandler } from './account-email.js';
 
-const verify = createVerificationHandler(template, copy.verify);
+const accountEmail = createAccountEmailHandler(template, copy);
 const assets = new Map([
   ['/assets/compass-icon.png', [logo, 'image/png']],
   ['/assets/Inter.ttf', [interFont, 'font/ttf']],
@@ -13,9 +13,11 @@ const assets = new Map([
 ]);
 
 export default {
-  fetch(request, env) {
+  fetch(request, env, ctx) {
     const path = new URL(request.url).pathname;
-    if (path === '/api/verify-email') return verify(request, env);
+    if (path === '/api/verify-email' || path === '/api/reset-password') {
+      return accountEmail(request, env, ctx);
+    }
     const asset = assets.get(path);
     if (asset && (request.method === 'GET' || request.method === 'HEAD')) {
       const [content, type] = asset;

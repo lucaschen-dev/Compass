@@ -25,13 +25,13 @@ Production starts with an empty catalogue until the first real school is approve
 
 Applications and their private attachments are saved in Firestore on Spark. Platform admins review them in **Applications**. A school approval records one to three school administrator emails. The optional email notifier requires a separate mail provider and Cloud Functions. [School registration and review setup](docs/school-registration.md)
 
-### Branded verification email
+### Branded account emails
 
-The [verification Worker](server/email/wrangler.jsonc) uses Resend for delivery and Firebase Auth for verification links. It embeds the Compass logo in the message so mail clients can show it with remote images disabled. Its only send endpoint requires the user's Firebase sign-in token and sends to that account's unverified email. Deploy it separately from the private Site so installed apps and mail clients can reach it.
+The [account email Worker](server/email/wrangler.jsonc) uses Resend for delivery and Firebase Auth for verification and password reset links. It embeds the Compass logo in both messages. Verification requires the user's Firebase sign-in token and sends to that account's unverified email. Password reset accepts a typed email, limits requests by IP and address, and gives the same response whether the account exists or not. Deploy the Worker separately from the private Site so installed apps can reach it.
 
 Store `RESEND_API_KEY` and `FIREBASE_LINK_SIGNER` as Cloudflare Worker secrets. Use a sending-only Resend key for the verified sender domain and a dedicated Google service account with the project permission `firebaseauth.users.sendEmail`. The signer secret holds that account's JSON credential.
 
-Release builds use the production verification Worker by default. The email opens Firebase's public verification page without redirecting to the private Site. After verifying, return to Compass and select **I verified my email**. Debug builds and password resets use Firebase's built-in email. To override the Worker URL, set `COMPASS_VERIFICATION_ENDPOINT` for `npm run build` or pass `--dart-define=COMPASS_VERIFICATION_ENDPOINT=<url>` to Flutter. An empty override selects Firebase's built-in verification email.
+Release builds use the production Worker by default. Buttons in both emails open Firebase's public account pages. After verifying, return to Compass and select **I verified my email**. Debug builds use Firebase's built-in email. To override either Worker URL, set `COMPASS_VERIFICATION_ENDPOINT` or `COMPASS_PASSWORD_RESET_ENDPOINT` for `npm run build` or pass the setting as a Flutter `--dart-define`. An empty override selects Firebase's built-in email for that action.
 
 See [Moderation](docs/moderation.md) for handling reports and photo submissions.
 

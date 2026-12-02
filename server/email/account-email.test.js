@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync, verify } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { createVerificationHandler } from './verification.js';
+import { createAccountEmailHandler } from './account-email.js';
 
 const template = readFileSync(new URL('./verify-email.html', import.meta.url), 'utf8');
-const copy = JSON.parse(readFileSync(new URL('./account-email-copy.json', import.meta.url), 'utf8')).verify;
+const copy = JSON.parse(readFileSync(new URL('./account-email-copy.json', import.meta.url), 'utf8'));
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const env = {
   FIREBASE_PROJECT_ID: 'compass-test-project',
@@ -20,9 +20,13 @@ const env = {
   EMAIL_FROM: 'Compass <noreply@example.com>',
   EMAIL_IP_LIMIT: { limit: async () => ({ success: true }) },
   EMAIL_ACCOUNT_LIMIT: { limit: async () => ({ success: true }) },
+  RESET_IP_LIMIT: { limit: async () => ({ success: true }) },
+  RESET_ADDRESS_LIMIT: { limit: async () => ({ success: true }) },
 };
 const requestUrl = 'https://compass-mail.example/api/verify-email';
 const actionUrl = 'https://compass-test-project.firebaseapp.com/__/auth/action?mode=verifyEmail&oobCode=test-code';
+const resetRequestUrl = 'https://compass-mail.example/api/reset-password';
+const resetActionUrl = 'https://compass-test-project.firebaseapp.com/__/auth/action?mode=resetPassword&oobCode=reset-code';
 const headers = { Origin: env.COMPASS_WEB_ORIGIN, Authorization: 'Bearer test.id.token' };
 
 function request(options = {}) {
@@ -31,7 +35,7 @@ function request(options = {}) {
 
 function providers({ emailVerified = false, sendStatus = 200, link = actionUrl } = {}) {
   const calls = [];
-  const handler = createVerificationHandler(template, copy, async (input, options) => {
+  const handler = createAccountEmailHandler(template, copy, async (input, options) => {
     const url = new URL(input);
     calls.push(url.host + url.pathname);
     if (url.pathname === '/v1/accounts:lookup') {
@@ -132,4 +136,109 @@ test('declines unexpected links and keeps their values out of responses', async 
   assert.equal(response.status, 503);
   assert.deepEqual(await response.json(), { code: 'email_unavailable' });
   assert.equal(calls.length, 3);
+});
+
+function resetRequest(body = JSON.stringify({ email: ' STUDENT@EXAMPLE.COM ' }), options = {}) {
+  return new Request(resetRequestUrl, {
+    method: 'POST',
+    headers: { Origin: env.COMPASS_WEB_ORIGIN, 'Content-Type': 'application/json' },
+    body,
+    ...options,
+  });
+}
+
+function resetProviders({
+  result = { oobLink: resetActionUrl },
+  linkStatus = 200,
+  waitForLink = Promise.resolve(),
+} = {}) {
+  const requests = [];
+  const jobs = [];
+  const context = { waitUntil: (job) => jobs.push(job) };
+  const handler = createAccountEmailHandler(template, copy, async (input, options) => {
+    const url = new URL(input);
+    requests.push({ url, options });
+    if (url.hostname === 'oauth2.googleapis.com') {
+      return Response.json({ access_token: 'test-google-token', expires_in: 3600 });
+    }
+    if (url.pathname.endsWith('/accounts:sendOobCode')) {
+      await waitForLink;
+      return Response.json(result, { status: linkStatus });
+    }
+    return Response.json({ id: 'test-reset-message' });
+  });
+  return { handler, context, requests, jobs };
+}
+
+test('sends a branded reset button with an inline logo and no private site redirect', { timeout: 5000 }, async () => {
+  let finishLink;
+  const waitForLink = new Promise((resolve) => { finishLink = resolve; });
+  const link = `${resetActionUrl}&continueUrl=${encodeURIComponent(env.COMPASS_WEB_ORIGIN)}`;
+  const { handler, context, jobs, requests } = resetProviders({ waitForLink, result: { oobLink: link } });
+  const response = await handler(resetRequest(), env, context);
+  assert.equal(response.status, 204);
+  assert.equal(await response.text(), '');
+  assert.equal(jobs.length, 1);
+  finishLink();
+  await Promise.all(jobs);
+
+  assert.equal(requests.length, 3);
+  assert.equal(requests[1].url.pathname, '/v1/projects/compass-test-project/accounts:sendOobCode');
+  assert.equal(requests[1].options.headers.Authorization, 'Bearer test-google-token');
+  assert.deepEqual(JSON.parse(requests[1].options.body), {
+    requestType: 'PASSWORD_RESET', email: 'student@example.com', returnOobLink: true,
+  });
+  assert.equal(requests[2].url.href, 'https://api.resend.com/emails');
+  const email = JSON.parse(requests[2].options.body);
+  assert.deepEqual(email.to, ['student@example.com']);
+  assert.equal(email.subject, 'Reset your Compass password');
+  assert.match(email.html, />Reset password<\/span>/);
+  assert.match(email.html, /src="cid:compass-logo"/);
+  assert.equal(email.attachments[0].content_id, 'compass-logo');
+  assert.match(email.html, /href="https:\/\/compass-test-project\.firebaseapp\.com\/__\/auth\/action\?mode=resetPassword&amp;oobCode=reset-code"/);
+  assert.ok(email.text.endsWith(resetActionUrl));
+  assert.doesNotMatch(email.html, /continueUrl|compass\.example/);
+});
+
+test('acknowledges unknown and address-limited users identically without mailing them', async () => {
+  const missing = resetProviders({
+    result: { error: { message: 'EMAIL_NOT_FOUND' } }, linkStatus: 400,
+  });
+  const limited = resetProviders();
+  const addresses = [];
+  const limitedEnv = {
+    ...env,
+    RESET_ADDRESS_LIMIT: { limit: async ({ key }) => {
+      addresses.push(key);
+      return { success: false };
+    } },
+  };
+  const unknownResponse = await missing.handler(resetRequest(), env, missing.context);
+  const limitedResponse = await limited.handler(resetRequest(), limitedEnv, limited.context);
+  assert.equal(unknownResponse.status, 204);
+  assert.equal(limitedResponse.status, unknownResponse.status);
+  assert.deepEqual([...limitedResponse.headers], [...unknownResponse.headers]);
+  assert.equal(await limitedResponse.text(), await unknownResponse.text());
+  await Promise.all([...missing.jobs, ...limited.jobs]);
+  assert.equal(missing.requests.length, 2);
+  assert.deepEqual(limited.requests, []);
+  assert.match(addresses[0], /^[A-Za-z0-9_-]{43}$/);
+});
+
+test('checks the origin, request body and ingress limit before starting a reset', async () => {
+  const { handler, context, jobs, requests } = resetProviders();
+  const preflight = await handler(resetRequest(undefined, { method: 'OPTIONS', body: undefined }), env, context);
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('Access-Control-Allow-Headers'), 'Content-Type');
+  const badOrigin = resetRequest(undefined, {
+    headers: { Origin: 'https://other.example', 'Content-Type': 'application/json' },
+  });
+  assert.equal((await handler(badOrigin, env, context)).status, 403);
+  assert.equal((await handler(resetRequest('{"email":42}'), env, context)).status, 400);
+  const oversized = JSON.stringify({ email: 'student@example.com', extra: 'x'.repeat(4096) });
+  assert.equal((await handler(resetRequest(oversized), env, context)).status, 400);
+  const limited = { ...env, RESET_IP_LIMIT: { limit: async () => ({ success: false }) } };
+  assert.equal((await handler(resetRequest(), limited, context)).status, 429);
+  assert.deepEqual(jobs, []);
+  assert.deepEqual(requests, []);
 });

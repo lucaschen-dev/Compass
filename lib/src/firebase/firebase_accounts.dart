@@ -71,6 +71,29 @@ Future<Never> createCompassPasswordAccount(
 }
 
 Future<void> sendCompassPasswordReset(FirebaseAuth auth, String email) async {
+  if (_passwordResetEndpoint.isNotEmpty) {
+    const unavailable = AccountException(
+      'Could not request a password reset. Please try again.',
+    );
+    final response = await _postAccountEmail(
+      _passwordResetEndpoint,
+      unavailable,
+      headers: const {'Content-Type': 'application/json'},
+      body: jsonEncode({'email': email.trim().toLowerCase()}),
+    );
+    switch (response.statusCode) {
+      case 204:
+        return;
+      case 400:
+        throw const AccountException('Enter your full email address.');
+      case 429:
+        throw const AccountException(
+          'Wait a minute before requesting another password reset email.',
+        );
+      default:
+        throw unavailable;
+    }
+  }
   try {
     await auth.sendPasswordResetEmail(email: email);
   } on FirebaseAuthException catch (error) {
@@ -121,6 +144,12 @@ const _verificationEndpoint = String.fromEnvironment(
       ? 'https://compass-email.lucasinus.workers.dev/api/verify-email'
       : '',
 );
+const _passwordResetEndpoint = String.fromEnvironment(
+  'COMPASS_PASSWORD_RESET_ENDPOINT',
+  defaultValue: kReleaseMode
+      ? 'https://compass-email.lucasinus.workers.dev/api/reset-password'
+      : '',
+);
 
 Future<void> _sendCompassVerification(User user) async {
   if (_verificationEndpoint.isEmpty) {
@@ -131,32 +160,15 @@ Future<void> _sendCompassVerification(User user) async {
   const unavailable = AccountException(
     'Could not send the verification email. Please try again.',
   );
-  final endpoint = Uri.tryParse(_verificationEndpoint);
-  if (endpoint == null ||
-      endpoint.scheme != 'https' ||
-      endpoint.host.isEmpty ||
-      endpoint.userInfo.isNotEmpty) {
-    throw unavailable;
-  }
-
   final token = await user.getIdToken();
   if (token == null || token.isEmpty) {
     throw const AccountException('Sign in again to verify your email.');
   }
-  final request = http.Request('POST', endpoint)
-    ..followRedirects = false
-    ..headers['Authorization'] = 'Bearer $token';
-  final http.Response response;
-  try {
-    response = await request
-        .send()
-        .then(http.Response.fromStream)
-        .timeout(const Duration(seconds: 30));
-  } on TimeoutException {
-    throw unavailable;
-  } on http.ClientException {
-    throw unavailable;
-  }
+  final response = await _postAccountEmail(
+    _verificationEndpoint,
+    unavailable,
+    headers: {'Authorization': 'Bearer $token'},
+  );
   switch (response.statusCode) {
     case 204:
       return;
@@ -172,6 +184,35 @@ Future<void> _sendCompassVerification(User user) async {
       );
     default:
       throw unavailable;
+  }
+}
+
+Future<http.Response> _postAccountEmail(
+  String address,
+  AccountException unavailable, {
+  required Map<String, String> headers,
+  String? body,
+}) async {
+  final endpoint = Uri.tryParse(address);
+  if (endpoint == null ||
+      endpoint.scheme != 'https' ||
+      endpoint.host.isEmpty ||
+      endpoint.userInfo.isNotEmpty) {
+    throw unavailable;
+  }
+  final request = http.Request('POST', endpoint)
+    ..followRedirects = false
+    ..headers.addAll(headers);
+  if (body != null) request.body = body;
+  try {
+    return await request
+        .send()
+        .then(http.Response.fromStream)
+        .timeout(const Duration(seconds: 30));
+  } on TimeoutException {
+    throw unavailable;
+  } on http.ClientException {
+    throw unavailable;
   }
 }
 

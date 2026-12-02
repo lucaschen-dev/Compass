@@ -8,7 +8,7 @@
   "reset": {
     "subject": "Reset your Compass password",
     "lead": "Reset your Compass password",
-    "detail": "Use the link below to choose a new password.",
+    "detail": "Use the button below to choose a new password. If you didn’t request a reset, you can ignore this email.",
     "actionLabel": "Reset password"
   }
 }
