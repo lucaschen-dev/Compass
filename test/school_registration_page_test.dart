@@ -86,6 +86,64 @@ void main() {
     expect(find.text('Open sign-in'), findsOne);
   });
 
+  testWidgets(
+    'an existing applicant account can sign in without reentering email',
+    (tester) async {
+      var signedIn = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () async =>
+                    signedIn = await openExistingAccountSignIn(
+                      context,
+                      emailToVerify: 'office@harbor.edu',
+                      onCreate: (_, _) async =>
+                          throw const ExistingEmailAccount(),
+                      onPassword: (email, password) async {
+                        expect(email, 'office@harbor.edu');
+                        expect(password, 'existing compass password');
+                      },
+                    ),
+                child: const Text('Submit application'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await _tap(tester, find.text('Submit application'));
+      await _enter(tester, 'Choose a Compass password', 'new compass password');
+      await _tap(tester, find.text('Send verification email'));
+      expect(find.text(const ExistingEmailAccount().message), findsOne);
+      expect(find.text('office@harbor.edu'), findsOne);
+      await _enter(tester, 'Password', 'existing compass password');
+      await _tap(tester, find.text('Sign in'));
+      expect(signedIn, isTrue);
+    },
+  );
+
+  testWidgets('an unverified applicant can resume from the verification step', (
+    tester,
+  ) async {
+    var verified = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ExistingAccountSignIn(
+          onPassword: (_, _) async => fail('The account already signed in'),
+          pendingVerification: const EmailVerificationRequired(
+            'office@harbor.edu',
+            sent: false,
+          ),
+          onVerify: () async => verified = true,
+        ),
+      ),
+    );
+    expect(_field('Password'), findsNothing);
+    await _tap(tester, find.text('I verified my email'));
+    expect(verified, isTrue);
+  });
+
   for (final brightness in Brightness.values) {
     for (final width in [390.0, 1120.0]) {
       testWidgets(
@@ -119,23 +177,24 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.text('School name'), findsOne);
           expect(verificationEmails, isEmpty);
+          expect(_field('School contact name'), findsNothing);
+          expect(_field('City or region'), findsNothing);
+          expect(_field('School email domain'), findsNothing);
 
           await _enter(tester, 'School name', '  Harbor Academy  ');
-          await _enter(tester, 'School email domain', 'HARBOR.EDU');
-          await _enter(tester, 'School contact name', 'Jordan Counsel');
-          await _enter(tester, 'School contact email', 'office@other.edu');
-          await _enter(tester, 'School color (optional)', '164a73');
           await _enter(tester, 'Your full name', 'Casey Morgan');
-          await _enter(tester, 'Your email', 'Casey@harbor.edu');
+          await _tap(tester, find.text('Use a different school contact'));
+          await _enter(tester, 'School contact name', 'Jordan Counsel');
+          await _enter(tester, 'School contact email', 'not a school email');
+          await _enter(tester, 'Your email', 'Casey@personal.example');
+          await _tap(tester, find.text('Optional details'));
+          await _enter(tester, 'School color', '164a73');
           await _enter(tester, 'Your role at the school', 'Dean');
           await _tap(tester, find.text('Submit for review'));
 
           expect(drafts, isEmpty);
           expect(verificationEmails, isEmpty);
-          expect(
-            find.text('Use an email from the school domain above.'),
-            findsOne,
-          );
+          expect(find.text('Enter a valid school email.'), findsOne);
           await _enter(tester, 'School contact email', 'Office@HARBOR.EDU');
           await _tap(tester, find.text('Submit for review'));
 
@@ -165,7 +224,7 @@ void main() {
             );
           }
           await _tap(tester, find.text('Submit for review'));
-          expect(verificationEmails, ['casey@harbor.edu']);
+          expect(verificationEmails, ['casey@personal.example']);
           expect(drafts, isEmpty);
           expect(find.text('School name'), findsOne);
           expect(find.text('Logo attached'), findsOne);
@@ -174,7 +233,10 @@ void main() {
           verified = true;
           await _tap(tester, find.text('Submit for review'));
 
-          expect(verificationEmails, ['casey@harbor.edu', 'casey@harbor.edu']);
+          expect(verificationEmails, [
+            'casey@personal.example',
+            'casey@personal.example',
+          ]);
           expect(drafts.single.schoolName, 'Harbor Academy');
           expect(drafts.single.emailDomain, 'harbor.edu');
           expect(drafts.single.contactEmail, 'office@harbor.edu');

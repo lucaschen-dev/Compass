@@ -78,6 +78,13 @@ class AccountException implements Exception {
   final String message;
 }
 
+class ExistingEmailAccount extends AccountException {
+  const ExistingEmailAccount()
+    : super(
+        'This email already has a Compass account. Sign in or reset your password.',
+      );
+}
+
 class EmailVerificationRequired extends AccountException {
   const EmailVerificationRequired(this.email, {required bool sent})
     : super(

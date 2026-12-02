@@ -7,9 +7,14 @@ import 'app_ui.dart';
 import 'data/school_registry.dart';
 
 class SchoolApplicationsPage extends StatefulWidget {
-  const SchoolApplicationsPage({super.key, required this.repository});
+  const SchoolApplicationsPage({
+    super.key,
+    required this.repository,
+    this.onSwitchAccount,
+  });
 
   final SchoolRegistrationRepository repository;
+  final Future<bool> Function()? onSwitchAccount;
 
   @override
   State<SchoolApplicationsPage> createState() => _SchoolApplicationsPageState();
@@ -17,6 +22,7 @@ class SchoolApplicationsPage extends StatefulWidget {
 
 class _SchoolApplicationsPageState extends State<SchoolApplicationsPage> {
   late Future<List<SchoolApplication>> _applications = _load();
+  bool _switching = false;
 
   Future<List<SchoolApplication>> _load() async {
     if (!await widget.repository.canReviewApplications()) {
@@ -31,6 +37,18 @@ class _SchoolApplicationsPageState extends State<SchoolApplicationsPage> {
     setState(() {
       _applications = _load();
     });
+  }
+
+  Future<void> _switchAccount() async {
+    if (_switching) return;
+    setState(() => _switching = true);
+    try {
+      if (await widget.onSwitchAccount!() && mounted) _refresh();
+    } catch (_) {
+      if (mounted) showAppError(context, 'Could not switch accounts.');
+    } finally {
+      if (mounted) setState(() => _switching = false);
+    }
   }
 
   Future<void> _open(SchoolApplication application) async {
@@ -114,6 +132,14 @@ class _SchoolApplicationsPageState extends State<SchoolApplicationsPage> {
                     child: const Text('Try again'),
                   ),
                 ),
+                if (widget.onSwitchAccount != null)
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: TextButton(
+                      onPressed: _switching ? null : _switchAccount,
+                      child: const Text('Sign in with a different account'),
+                    ),
+                  ),
               ],
             );
           }

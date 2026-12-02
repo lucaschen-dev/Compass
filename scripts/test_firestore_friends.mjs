@@ -311,6 +311,48 @@ test('Spark PDF uploads are bounded, atomic and private to the applicant and ver
   await assertFails(getDocs(collection(verifiedDb('reviewer', 'reviewer@example.com', 'password', false), 'schoolApplications')));
 });
 
+test('a verified applicant can submit a 20 MiB PDF in batches without exposing an incomplete application', async () => {
+  const applicant = verifiedDb('applicant', applicantEmail);
+  const application = doc(applicant, 'schoolApplications', 'applicant');
+  const upload = doc(application, 'upload', 'catalogue');
+  const pdfSize = 20 * 1024 * 1024;
+  const chunkCount = pdfSize / pdfChunkSize;
+  const uploadId = 'catalogueUpload00001';
+  const manifest = {
+    uploadId, catalogueBytesCount: pdfSize, chunkCount,
+    uploadedChunks: 0, updatedAt: serverTimestamp(),
+  };
+  await assertFails(setDoc(upload, { ...manifest, catalogueBytesCount: pdfSize + 1 }));
+  await assertSucceeds(setDoc(upload, manifest));
+  await grantReviewer();
+  const reviewer = verifiedDb('reviewer', 'reviewer@example.com');
+  const reviewerChunk = doc(reviewer, 'schoolApplications', 'applicant', 'catalogueChunks', '0');
+  await assertFails(getDoc(reviewerChunk));
+  const payload = applicationFixture(pdfSize, { catalogueUploadId: uploadId });
+  await assertFails(setDoc(application, payload));
+  await assertFails(updateDoc(upload, { uploadedChunks: 6, updatedAt: serverTimestamp() }));
+
+  for (let first = 0; first < chunkCount; first += 6) {
+    const last = Math.min(first + 6, chunkCount);
+    const batch = writeBatch(applicant);
+    batch.update(upload, { uploadId, uploadedChunks: last, updatedAt: serverTimestamp() });
+    for (let index = first; index < last; index++) {
+      const bytes = Buffer.alloc(pdfChunkSize);
+      if (index === 0) bytes.write('%PDF-');
+      batch.set(doc(application, 'catalogueChunks', String(index)), {
+        index, bytes: Bytes.fromUint8Array(bytes), uploadedAt: serverTimestamp(),
+      });
+    }
+    await assertSucceeds(batch.commit());
+  }
+  await assertSucceeds(setDoc(application, payload));
+  const snapshot = await assertSucceeds(getDoc(application));
+  assert.equal(snapshot.data().catalogueBytesCount, pdfSize);
+  assert.equal(snapshot.data().status, 'pending');
+  await assertSucceeds(getDoc(reviewerChunk));
+  await assertFails(setDoc(upload, { ...manifest, uploadId: 'catalogueUpload00002' }));
+});
+
 test('reviewers decide pending applications atomically and only authorized school admins can set Google login', async () => {
   const applicant = verifiedDb('applicant', applicantEmail);
   await assertSucceeds(schoolApplicationUpload(applicant, 'applicant', applicationFixture()));

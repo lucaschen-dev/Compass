@@ -68,7 +68,7 @@ Shared posts and replies can include an `authorName` snapshot. Firestore verifie
 
 ## School applications and discovery
 
-`schoolApplications/{uid}` stores the applicant's verified account email, school contact and registration details, WebCal confirmation, a PNG or JPEG logo, catalogue metadata, review status, and timestamps. The attached PDF lives in numbered documents under `catalogueChunks`. A verified applicant submits a pending application and its PDF in one batch. The applicant and granted platform reviewers can retrieve the private application and its attachments.
+`schoolApplications/{uid}` stores the applicant's verified account email, school contact and registration details, WebCal confirmation, a resized logo, catalogue metadata, review status, and timestamps. The attached PDF lives in numbered documents under `catalogueChunks`. The private `upload/catalogue` document records progress for the current upload. Each batch validates the numbered chunks it adds. Once the upload is complete, the applicant creates the pending application and reviewers can read it. Earlier applications with single-batch uploads remain readable.
 
 `platformAdmins/{uid}` stores a verified account's exact normalized email. Client writes to this collection are denied. An administrator with trusted Admin SDK credentials grants the role. To review applications, the current verified account's UID and email must match the grant.
 

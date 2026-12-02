@@ -11,7 +11,7 @@ if (!projectId || !/^[A-Za-z0-9_-]{1,128}$/.test(applicationId ?? '') ||
 }
 
 const chunkSize = 512 * 1024;
-const maxCatalogueSize = 6 * 1024 * 1024;
+const maxCatalogueSize = 20 * 1024 * 1024;
 const app = initializeApp({ credential: applicationDefault(), projectId });
 const database = getFirestore(app);
 const application = database.collection('schoolApplications').doc(applicationId);
@@ -78,10 +78,14 @@ const reservation = database.collection('schoolDomains').doc(domain);
 const schoolId = `school-${createHash('sha256').update(domain).digest('hex').slice(0, 24)}`;
 const school = registry.doc(schoolId);
 const deletionRequest = database.collection('accountDeletionRequests').doc(applicationId);
+const catalogueSize = record.catalogueBytesCount;
+if (!Number.isInteger(catalogueSize) || catalogueSize < 5 || catalogueSize > maxCatalogueSize) {
+  throw new Error('Provide a complete course catalogue PDF before approval.');
+}
 // Existing registry entries predate reservations. Catalogue uploads are immutable.
 const [earlier, chunks] = await Promise.all([
   registry.where('status', '==', 'approved').where('emailDomain', '==', domain).limit(1).get(),
-  application.collection('catalogueChunks').orderBy('index').get(),
+  application.collection('catalogueChunks').orderBy('index').limit(Math.ceil(catalogueSize / chunkSize)).get(),
 ]);
 if (!earlier.empty) {
   throw new Error('A school with that email domain is already registered.');

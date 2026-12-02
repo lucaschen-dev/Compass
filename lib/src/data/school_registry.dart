@@ -6,8 +6,9 @@ import 'package:firebase_auth/firebase_auth.dart';
 
 const schoolRegistrationDefaultColor = '#244A73';
 const schoolLogoMaxBytes = 256 * 1024;
-const schoolCatalogueMaxBytes = 6 * 1024 * 1024;
+const schoolCatalogueMaxBytes = 20 * 1024 * 1024;
 const _catalogueChunkBytes = 512 * 1024;
+const _catalogueChunksPerBatch = 6;
 
 final _schoolDomain = RegExp(
   r'^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$',
@@ -213,7 +214,7 @@ class SchoolApplicationDraft {
         mimeType == null ||
         (logoMimeType.isNotEmpty && logoMimeType != mimeType)) {
       throw const SchoolRegistrationException(
-        'Choose a PNG or JPEG school logo up to 256 KiB.',
+        'Choose the school logo again so Compass can resize it.',
       );
     }
     final catalogue = catalogueBytes;
@@ -228,7 +229,7 @@ class SchoolApplicationDraft {
           (character) => const [47, 92, 10, 13].contains(character),
         )) {
       throw const SchoolRegistrationException(
-        'Choose a course catalogue PDF up to 6 MiB.',
+        'Choose a valid course catalogue PDF up to 20 MB.',
       );
     }
 
@@ -411,43 +412,74 @@ class FirebaseSchoolRegistrationRepository
     }
 
     final reference = _application(user.uid);
-    if ((await reference.get()).exists) {
-      throw const SchoolRegistrationException(
-        'This account already has a school registration application.',
-      );
-    }
     final pdf = draft.catalogueBytes!;
-    final batch = firestore.batch();
-    batch.set(reference, {
-      ...fields,
-      'applicantEmail': email,
-      'status': 'pending',
-      'submittedAt': FieldValue.serverTimestamp(),
-    });
-    for (var offset = 0; offset < pdf.length; offset += _catalogueChunkBytes) {
-      final index = offset ~/ _catalogueChunkBytes;
-      batch.set(reference.collection('catalogueChunks').doc('$index'), {
-        'index': index,
-        'bytes': Blob(
-          Uint8List.sublistView(
-            pdf,
-            offset,
-            math.min(offset + _catalogueChunkBytes, pdf.length),
-          ),
-        ),
-      });
-    }
+    final upload = reference.collection('upload').doc('catalogue');
+    final parts = reference.collection('catalogueChunks');
+    final uploadId = parts.doc().id;
+    final chunkCount =
+        (pdf.length + _catalogueChunkBytes - 1) ~/ _catalogueChunkBytes;
     try {
-      await batch.commit();
+      // Keep incomplete uploads out of the review queue. A retry starts a new
+      // upload and replaces its numbered chunks without creating another application.
+      await firestore.runTransaction((transaction) async {
+        if ((await transaction.get(reference)).exists) _alreadyApplied();
+        transaction.set(upload, {
+          'uploadId': uploadId,
+          'catalogueBytesCount': pdf.length,
+          'chunkCount': chunkCount,
+          'uploadedChunks': 0,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      });
+      for (
+        var first = 0;
+        first < chunkCount;
+        first += _catalogueChunksPerBatch
+      ) {
+        final last = math.min(first + _catalogueChunksPerBatch, chunkCount);
+        final batch = firestore.batch();
+        batch.update(upload, {
+          'uploadId': uploadId,
+          'uploadedChunks': last,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+        for (var index = first; index < last; index++) {
+          final offset = index * _catalogueChunkBytes;
+          batch.set(parts.doc('$index'), {
+            'index': index,
+            'bytes': Blob(
+              Uint8List.sublistView(
+                pdf,
+                offset,
+                math.min(offset + _catalogueChunkBytes, pdf.length),
+              ),
+            ),
+            'uploadedAt': FieldValue.serverTimestamp(),
+          });
+        }
+        await batch.commit();
+      }
+      await reference.set({
+        ...fields,
+        'applicantEmail': email,
+        'status': 'pending',
+        'submittedAt': FieldValue.serverTimestamp(),
+        'catalogueUploadId': uploadId,
+      });
     } on FirebaseException catch (error) {
-      if (error.code == 'permission-denied' && (await reference.get()).exists) {
+      if (error.code == 'permission-denied') {
+        if ((await reference.get()).exists) _alreadyApplied();
         throw const SchoolRegistrationException(
-          'This account already has a school registration application.',
+          'Could not finish uploading. Try again from this form.',
         );
       }
       rethrow;
     }
   }
+
+  Never _alreadyApplied() => throw const SchoolRegistrationException(
+    'This account already has a school registration application.',
+  );
 
   @override
   Future<bool> canReviewApplications() async {
@@ -485,12 +517,13 @@ class FirebaseSchoolRegistrationRepository
           'The catalogue PDF is too large.',
         );
       }
+      final expectedChunks =
+          (count + _catalogueChunkBytes - 1) ~/ _catalogueChunkBytes;
       final snapshot = await _application(application.id)
           .collection('catalogueChunks')
           .orderBy('index')
+          .limit(expectedChunks)
           .get();
-      final expectedChunks =
-          (count + _catalogueChunkBytes - 1) ~/ _catalogueChunkBytes;
       if (snapshot.docs.length != expectedChunks) {
         throw const SchoolRegistrationException(
           'The catalogue PDF upload is incomplete.',

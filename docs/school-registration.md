@@ -1,12 +1,12 @@
 # School registration and review
 
-Start at **Find Your School**. Select an approved school to sign in or select **Register** at the bottom to open the school application form. The form accepts the applicant's name and email, school name, school email domain, theme color, teacher contact name and school email, WebCal confirmation, a logo, and a course catalogue PDF. Compass verifies the applicant's email at submission through Firebase. School logos accept PNG and JPEG files up to 256 KiB. Catalogues accept PDFs up to 6 MiB.
+Start at **Find Your School**. Students select an approved school to sign in. **Register** opens the school application form. Enter your school name, your name, and your school email. If someone else is the school contact, select **Use a different school contact** and give their name and school email. Compass uses the school contact's email domain for student sign-in. Role, location, and school color are optional. Confirm WebCal and attach the school logo and course catalogue PDF before submitting.
 
-Enable **Email/Password** under Authentication → Sign-in method in Firebase Console. The sign-up and reset flows use the built-in verification and password-reset emails on Spark. In Authentication → Templates, configure the supported sender and subject fields and verify delivery to a test school mailbox.
+Applicants verify their email when they submit. Existing Compass users can sign in or reset their password using the same address. Enable **Email/Password** under Authentication → Sign-in method in Firebase Console. Production verification emails use the Compass verification Worker. Password reset emails use Firebase Auth.
 
 ## Review applications
 
-Platform reviewers open **Find Your School → Register → Applications** and sign in with their verified Compass account. To grant an account reviewer access, a trusted operator can use existing Google Cloud application-default credentials from the repository root.
+Platform reviewers open **Find Your School → Review applications** and sign in with their verified Compass account. To grant an account reviewer access, a trusted operator can use existing Google Cloud application-default credentials from the repository root.
 
 ```sh
 npm --prefix functions ci
@@ -32,7 +32,7 @@ New members verify their email at the school's exact domain. School administrato
 
 ## Spark attachments
 
-Firestore stores the logo and course PDF with the application. The PDF is split into 512 KiB chunks to stay inside Firestore's document and batched-request limits. The form and its chunks submit in one batch. Only the applicant and granted platform reviewers can read them. School approval publishes a copy of the logo for discovery. The original PDF and contact details stay private.
+School logos accept PNG, JPEG, or WebP files up to 20 MiB. Compass resizes logos before uploading. Course catalogues accept PDFs up to 20 MiB. Firestore stores the PDF in 512 KiB chunks, uploaded in small batches. The application appears in the review queue once all chunks are confirmed. Only the applicant and granted platform reviewers can read the submitted attachments. School approval publishes the resized logo for discovery. The PDF and contact details stay private.
 
 Deploy `firestore.rules` and `firestore.indexes.json` together. The index exemptions keep raw attachment fields out of indexes. Monitor the shared Spark database allowance of 1 GiB stored data, 50,000 reads and 20,000 writes per day, and 10 GiB per month of outbound transfer. These attachments share that allowance with the rest of Compass. [Firestore quotas](https://firebase.google.com/docs/firestore/quotas)
 

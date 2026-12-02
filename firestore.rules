@@ -66,7 +66,7 @@ service cloud.firestore {
           'schoolName', 'applicantName', 'applicantRole', 'applicantEmail',
           'contactName', 'contactEmail', 'emailDomain', 'location', 'color',
           'status', 'submittedAt', 'webcalConfirmed', 'logo', 'logoMimeType',
-          'catalogueName', 'catalogueBytesCount'
+          'catalogueName', 'catalogueBytesCount', 'catalogueUploadId'
         ])
         && data.applicantEmail == request.auth.token.email
         && data.schoolName is string && data.schoolName.trim().size() >= 2
@@ -87,7 +87,7 @@ service cloud.firestore {
         && data.catalogueName.size() <= 180
         && data.catalogueName.lower().matches('^[^/\\\\\\r\\n]+[.]pdf$')
         && data.catalogueBytesCount is int
-        && data.catalogueBytesCount >= 5 && data.catalogueBytesCount <= 6291456
+        && data.catalogueBytesCount >= 5 && data.catalogueBytesCount <= 20971520
         && data.status == 'pending'
         && data.submittedAt == request.time;
     }
@@ -125,6 +125,10 @@ service cloud.firestore {
 
     function catalogueChunkPath(applicantId, index) {
       return /databases/$(database)/documents/schoolApplications/$(applicantId)/catalogueChunks/$(index);
+    }
+
+    function catalogueUploadPath(applicantId) {
+      return /databases/$(database)/documents/schoolApplications/$(applicantId)/upload/catalogue;
     }
 
     function registryPath(schoolId) {
@@ -335,6 +339,18 @@ service cloud.firestore {
         return (signedIn() && request.auth.uid == applicantId) || platformReviewer();
       }
 
+      function canSubmitApplication() {
+        return verifiedEmail() && request.auth.uid == applicantId
+          && activeAccount(applicantId) && passwordOrGoogle();
+      }
+
+      function hasCompleteUpload(data) {
+        let upload = get(catalogueUploadPath(applicantId)).data;
+        return data.catalogueUploadId == upload.uploadId
+          && data.catalogueBytesCount == upload.catalogueBytesCount
+          && upload.uploadedChunks == upload.chunkCount;
+      }
+
       function changesReviewOnly() {
         let next = request.resource.data;
         let changed = next.diff(resource.data).affectedKeys();
@@ -367,35 +383,97 @@ service cloud.firestore {
 
       allow get: if canReadApplication();
       allow list: if platformReviewer();
-      allow create: if verifiedEmail()
-        && request.auth.uid == applicantId
-        && activeAccount(request.auth.uid)
-        && passwordOrGoogle()
+      allow create: if canSubmitApplication()
         && schoolApplicationOk(request.resource.data)
-        && existsAfter(catalogueChunkPath(applicantId, '0'));
+        && (request.resource.data.keys().hasAny(['catalogueUploadId'])
+          ? hasCompleteUpload(request.resource.data)
+          : request.resource.data.catalogueBytesCount <= 6291456
+            && existsAfter(catalogueChunkPath(applicantId, '0')));
       allow update: if platformReviewer() && changesReviewOnly();
       allow delete: if false;
 
+      match /upload/catalogue {
+        function canStageUpload() {
+          return canSubmitApplication() && !existsAfter(applicationPath(applicantId));
+        }
+
+        function startsUpload(data) {
+          return data.keys().hasOnly([
+              'uploadId', 'catalogueBytesCount', 'chunkCount', 'uploadedChunks', 'updatedAt'
+            ])
+            && data.uploadId is string && data.uploadId.matches('^[A-Za-z0-9]{20}$')
+            && data.catalogueBytesCount is int
+            && data.catalogueBytesCount >= 5 && data.catalogueBytesCount <= 20971520
+            && data.chunkCount is int && data.chunkCount >= 1 && data.chunkCount <= 40
+            && data.catalogueBytesCount > (data.chunkCount - 1) * 524288
+            && data.catalogueBytesCount <= data.chunkCount * 524288
+            && data.uploadedChunks == 0 && data.updatedAt == request.time;
+        }
+
+        function chunkWritten(index, end) {
+          return index >= end
+            || getAfter(catalogueChunkPath(applicantId, string(index))).data.uploadedAt == request.time;
+        }
+
+        function advancesUpload(next, previous) {
+          let first = previous.uploadedChunks;
+          let end = previous.chunkCount < first + 6 ? previous.chunkCount : first + 6;
+          return first < end && next.uploadedChunks == end && next.updatedAt == request.time
+            && next.diff(previous).affectedKeys().hasOnly(['uploadedChunks', 'updatedAt'])
+            && chunkWritten(first, end) && chunkWritten(first + 1, end)
+            && chunkWritten(first + 2, end) && chunkWritten(first + 3, end)
+            && chunkWritten(first + 4, end) && chunkWritten(first + 5, end);
+        }
+
+        allow get: if verifiedEmail() && request.auth.uid == applicantId;
+        allow create: if canStageUpload() && startsUpload(request.resource.data);
+        allow update: if canStageUpload() &&
+          (advancesUpload(request.resource.data, resource.data)
+            || (startsUpload(request.resource.data)
+              && request.resource.data.uploadId != resource.data.uploadId));
+        allow list, delete: if false;
+      }
+
       match /catalogueChunks/{chunkId} {
-        function chunkOk(data) {
-          let application = getAfter(applicationPath(applicantId)).data;
+        function chunkSizeOk(data, size) {
           let index = int(chunkId);
-          let remaining = application.catalogueBytesCount - index * 524288;
-          return application.submittedAt == request.time
-            && application.status == 'pending'
-            && data.keys().hasOnly(['index', 'bytes'])
-            && data.index == index
-            && remaining > 0
-            && data.bytes is bytes
+          let remaining = size - index * 524288;
+          return data.index == index && remaining > 0 && data.bytes is bytes
             && data.bytes.size() == (remaining > 524288 ? 524288 : remaining);
         }
 
-        allow get, list: if canReadApplication();
-        allow create: if verifiedEmail()
-          && request.auth.uid == applicantId
-          && chunkId.matches('^([0-9]|1[01])$')
-          && chunkOk(request.resource.data);
-        allow update, delete: if false;
+        function legacyChunkOk(data) {
+          let application = getAfter(applicationPath(applicantId)).data;
+          return application.submittedAt == request.time
+            && application.status == 'pending'
+            && !application.keys().hasAny(['catalogueUploadId'])
+            && data.keys().hasOnly(['index', 'bytes'])
+            && chunkSizeOk(data, application.catalogueBytesCount);
+        }
+
+        function stagedChunkOk(data) {
+          let previous = get(catalogueUploadPath(applicantId)).data;
+          let next = getAfter(catalogueUploadPath(applicantId)).data;
+          return next.uploadId == previous.uploadId && next.updatedAt == request.time
+            && int(chunkId) >= previous.uploadedChunks && int(chunkId) < next.uploadedChunks
+            && data.keys().hasOnly(['index', 'bytes', 'uploadedAt'])
+            && data.uploadedAt == request.time
+            && chunkSizeOk(data, next.catalogueBytesCount);
+        }
+
+        function ownsChunk() {
+          return verifiedEmail() && request.auth.uid == applicantId;
+        }
+
+        allow get, list: if (signedIn() && request.auth.uid == applicantId)
+          || (platformReviewer() && exists(applicationPath(applicantId)));
+        allow create: if ownsChunk() &&
+          (request.resource.data.keys().hasAny(['uploadedAt'])
+            ? chunkId.matches('^([0-9]|[1-3][0-9])$') && stagedChunkOk(request.resource.data)
+            : chunkId.matches('^([0-9]|1[01])$') && legacyChunkOk(request.resource.data));
+        allow update: if ownsChunk() && chunkId.matches('^([0-9]|[1-3][0-9])$')
+          && stagedChunkOk(request.resource.data);
+        allow delete: if false;
       }
     }
 

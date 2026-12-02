@@ -67,7 +67,10 @@ void main() {
     );
     await tester.tap(find.text('Find Your School'));
     await tester.pumpAndSettle();
-    expect(find.text('No approved schools yet.'), findsOneWidget);
+    expect(
+      find.text('Student sign-in opens after your school is approved.'),
+      findsOneWidget,
+    );
     expect(find.text('Alderline'), findsNothing);
     expect(find.text('Cedarbrook'), findsNothing);
   });

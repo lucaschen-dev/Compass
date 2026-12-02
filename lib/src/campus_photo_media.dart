@@ -59,6 +59,15 @@ Future<String> encodeGalleryPhoto(Uint8List source) async {
   if (source.length > _sourceImageLimit) {
     throw ArgumentError('Choose photos smaller than 8 MB each.');
   }
+  return base64Encode(
+    await encodeBoundedPng(source, maxBytes: galleryPhotoEncodedLimit ~/ 4 * 3),
+  );
+}
+
+Future<Uint8List> encodeBoundedPng(
+  Uint8List source, {
+  required int maxBytes,
+}) async {
   final codec = await ui.instantiateImageCodec(source);
   try {
     final image = (await codec.getNextFrame()).image;
@@ -73,11 +82,8 @@ Future<String> encodeGalleryPhoto(Uint8List source) async {
       };
       for (final edge in edges) {
         final png = await _galleryPng(image, edge / longest);
-        if (png != null &&
-            (png.lengthInBytes + 2) ~/ 3 * 4 <= galleryPhotoEncodedLimit) {
-          return base64Encode(
-            png.buffer.asUint8List(png.offsetInBytes, png.lengthInBytes),
-          );
+        if (png != null && png.lengthInBytes <= maxBytes) {
+          return png.buffer.asUint8List(png.offsetInBytes, png.lengthInBytes);
         }
       }
     } finally {

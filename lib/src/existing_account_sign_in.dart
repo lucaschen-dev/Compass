@@ -13,6 +13,7 @@ Future<bool> openExistingAccountSignIn(
   Future<void> Function()? onResendVerification,
   Widget? pendingAccountActions,
   String? emailToVerify,
+  EmailVerificationRequired? pendingVerification,
 }) async =>
     await Navigator.of(context).push<bool>(
       MaterialPageRoute(
@@ -25,6 +26,7 @@ Future<bool> openExistingAccountSignIn(
           onResendVerification: onResendVerification,
           pendingAccountActions: pendingAccountActions,
           emailToVerify: emailToVerify,
+          pendingVerification: pendingVerification,
         ),
       ),
     ) ??
@@ -41,6 +43,7 @@ class ExistingAccountSignIn extends StatefulWidget {
     this.onResendVerification,
     this.pendingAccountActions,
     this.emailToVerify,
+    this.pendingVerification,
   });
 
   final Future<void> Function(String email, String password) onPassword;
@@ -51,6 +54,7 @@ class ExistingAccountSignIn extends StatefulWidget {
   final Future<void> Function()? onResendVerification;
   final Widget? pendingAccountActions;
   final String? emailToVerify;
+  final EmailVerificationRequired? pendingVerification;
 
   @override
   State<ExistingAccountSignIn> createState() => _ExistingAccountSignInState();
@@ -61,11 +65,13 @@ enum _SignInMethod { password, google, reset, verify, resend }
 class _ExistingAccountSignInState extends State<ExistingAccountSignIn> {
   static final _emailPattern = RegExp(r'^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$');
   final _formKey = GlobalKey<FormState>();
-  late final _email = TextEditingController(text: widget.emailToVerify);
+  late final _email = TextEditingController(
+    text: widget.emailToVerify ?? widget.pendingVerification?.email,
+  );
   final _password = TextEditingController();
   bool _hidePassword = true;
   late bool _creating = widget.emailToVerify != null && widget.onCreate != null;
-  String? _verificationMessage;
+  late String? _verificationMessage = widget.pendingVerification?.message;
   _SignInMethod? _method;
 
   @override
@@ -91,6 +97,12 @@ class _ExistingAccountSignInState extends State<ExistingAccountSignIn> {
         _password.clear();
         setState(() => _verificationMessage = error.message);
       } else if (mounted) {
+        showAppError(context, error.message);
+      }
+    } on ExistingEmailAccount catch (error) {
+      if (mounted) {
+        _password.clear();
+        setState(() => _creating = false);
         showAppError(context, error.message);
       }
     } on AccountException catch (error) {

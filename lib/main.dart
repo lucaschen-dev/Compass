@@ -323,17 +323,30 @@ class _CompassAppState extends State<CompassApp> {
   Future<bool> _verifyRegistrationAccount(
     BuildContext context, {
     String? applicantEmail,
+    bool reuseSession = true,
   }) async {
     final auth = FirebaseAuth.instance;
-    bool matchesApplicant(User? user) =>
-        user?.emailVerified == true &&
-        (applicantEmail == null ||
-            user?.email?.toLowerCase() == applicantEmail.toLowerCase());
+    bool matchesEmail(User? user) {
+      final email = user?.email?.toLowerCase();
+      return email != null &&
+          (applicantEmail == null || email == applicantEmail.toLowerCase());
+    }
 
-    if (matchesApplicant(auth.currentUser)) return true;
+    EmailVerificationRequired? pendingVerification;
+    if (reuseSession && matchesEmail(auth.currentUser)) {
+      try {
+        return matchesEmail(await verifyCompassEmail(auth));
+      } on EmailVerificationRequired catch (error) {
+        pendingVerification = error;
+      } on AccountException catch (error) {
+        throw SchoolRegistrationException(error.message);
+      }
+    }
+    if (!context.mounted) return false;
     final verified = await openExistingAccountSignIn(
       context,
       emailToVerify: applicantEmail,
+      pendingVerification: pendingVerification,
       onPassword: (email, password) async {
         await signInToCompassWithPassword(auth, email, password);
         await verifyCompassEmail(auth);
@@ -347,7 +360,8 @@ class _CompassAppState extends State<CompassApp> {
       onResendVerification: () => resendCompassVerification(auth),
       pendingAccountActions: _unlinkedAccountActions(context),
     );
-    return verified && matchesApplicant(auth.currentUser);
+    final user = auth.currentUser;
+    return verified && user?.emailVerified == true && matchesEmail(user);
   }
 
   Future<void> _reviewSchoolApplications(BuildContext context) async {
@@ -368,7 +382,15 @@ class _CompassAppState extends State<CompassApp> {
     }
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => SchoolApplicationsPage(repository: _registration),
+        builder: (reviewContext) => SchoolApplicationsPage(
+          repository: _registration,
+          onSwitchAccount: _account == null
+              ? () => _verifyRegistrationAccount(
+                  reviewContext,
+                  reuseSession: false,
+                )
+              : null,
+        ),
       ),
     );
   }
@@ -392,8 +414,6 @@ class _CompassAppState extends State<CompassApp> {
             applicantEmail: email,
           ),
           submit: repository.submitApplication,
-          onReviewApplications: () =>
-              _reviewSchoolApplications(applicationContext),
         ),
       ),
     );
@@ -663,6 +683,9 @@ class _CompassAppState extends State<CompassApp> {
             production: !_demoActive,
             onRegister: _firebaseEnabled
                 ? () => _registerSchool(pickerContext)
+                : null,
+            onReview: _firebaseEnabled
+                ? () => _reviewSchoolApplications(pickerContext)
                 : null,
           ),
         ),
@@ -965,10 +988,12 @@ class _SchoolPicker extends StatefulWidget {
     required this.loadSchools,
     required this.production,
     this.onRegister,
+    this.onReview,
   });
   final Future<List<DemoSchool>> Function() loadSchools;
   final bool production;
   final Future<void> Function()? onRegister;
+  final Future<void> Function()? onReview;
   @override
   State<_SchoolPicker> createState() => _SchoolPickerState();
 }
@@ -979,7 +1004,15 @@ class _SchoolPickerState extends State<_SchoolPicker> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(),
+    appBar: AppBar(
+      actions: [
+        if (widget.onReview != null)
+          TextButton(
+            onPressed: _review,
+            child: const Text('Review applications'),
+          ),
+      ],
+    ),
     body: SafeArea(
       top: false,
       child: FutureBuilder<List<DemoSchool>>(
@@ -1023,6 +1056,17 @@ class _SchoolPickerState extends State<_SchoolPicker> {
     }
   }
 
+  Future<void> _review() async {
+    try {
+      await widget.onReview!();
+      if (mounted) _refreshSchools();
+    } on SchoolRegistrationException catch (error) {
+      if (mounted) showAppError(context, error.message);
+    } catch (_) {
+      if (mounted) showAppError(context, 'Could not open applications.');
+    }
+  }
+
   Widget _catalog(BuildContext context, List<DemoSchool> schools) {
     final theme = Theme.of(context);
     final secondaryText = theme.textTheme.bodyMedium?.copyWith(
@@ -1056,7 +1100,7 @@ class _SchoolPickerState extends State<_SchoolPicker> {
         if (results.isEmpty)
           Text(
             widget.production && schools.isEmpty
-                ? 'No approved schools yet.'
+                ? 'Student sign-in opens after your school is approved.'
                 : 'No schools found.',
             textAlign: TextAlign.center,
             style: secondaryText,

@@ -69,6 +69,13 @@ class _SchoolAuthPageState extends State<SchoolAuthPage> {
         _go(_AuthStep.verify);
         setState(() => _notice = error.message);
       }
+    } on ExistingEmailAccount catch (error) {
+      if (mounted) {
+        _password.clear();
+        _confirm.clear();
+        _go(_AuthStep.login);
+        setState(() => _error = error.message);
+      }
     } on AccountException catch (error) {
       if (mounted) setState(() => _error = error.message);
     } catch (_) {

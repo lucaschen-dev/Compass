@@ -548,9 +548,7 @@ AccountException _authError(
 }) {
   switch (error.code) {
     case 'email-already-in-use':
-      return const AccountException(
-        'Sign in or set a Compass password with the password reset link.',
-      );
+      return const ExistingEmailAccount();
     case 'invalid-email':
       return const AccountException('Enter your school email username.');
     case 'wrong-password':
