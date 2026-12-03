@@ -20,6 +20,7 @@ import 'src/preview_shell.dart';
 import 'src/preview_theme.dart';
 import 'src/data/firestore_repositories.dart';
 import 'src/data/school_registry.dart';
+import 'src/data/support_requests.dart';
 import 'src/data/sync_codec.dart';
 import 'src/data/user_state.dart';
 import 'src/demo_activities.dart';
@@ -388,12 +389,12 @@ class _CompassAppState extends State<CompassApp> {
       if (user == null) return;
       // App Review accounts still open their unlisted school.
       if (await _enterExistingAccount(user, reviewOnly: true)) return;
-      final (canReview, schools) = await (
-        _registration.canReviewApplications(),
+      final (platform, schools) = await (
+        _registration.platformAdminAccess(),
         _registration.listAdminSchools(),
       ).wait;
       if (!context.mounted || auth.currentUser?.uid != user.uid) return;
-      if (!canReview && schools.isEmpty) {
+      if (!platform.canReview && schools.isEmpty) {
         showAppError(
           context,
           'No administrator access. Use the email and sign-in method assigned by your school.',
@@ -404,8 +405,11 @@ class _CompassAppState extends State<CompassApp> {
         MaterialPageRoute(
           builder: (_) => CompassAdminPage(
             repository: _registration,
-            canReviewApplications: canReview,
+            canReviewApplications: platform.canReview,
             schools: schools,
+            watchSupportMessages: platform.canReadSupport
+                ? FirebaseSupportRequests(FirebaseFirestore.instance).watchInbox
+                : null,
           ),
         ),
       );

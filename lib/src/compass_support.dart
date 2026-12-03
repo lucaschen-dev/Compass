@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'data/support_requests.dart';
 import 'firebase/firebase_bootstrap.dart';
 
 const _subjectLimit = 120;
@@ -10,18 +11,8 @@ typedef SupportSender = Future<void> Function(String subject, String body);
 
 Future<void> _submitSupport(String subject, String body) async {
   if (!FirebaseBootstrap.isReady) throw StateError('Firebase is unavailable.');
-  final firestore = FirebaseFirestore.instance;
-  final request = firestore.collection('supportRequests').doc();
-  // Wait for a server commit so a failed offline send keeps the draft editable.
-  await firestore.runTransaction<void>(
-    (transaction) async => transaction.set(request, {
-      'subject': subject,
-      'body': body,
-      'createdAt': FieldValue.serverTimestamp(),
-    }),
-    timeout: const Duration(seconds: 20),
-    maxAttempts: 1,
-  );
+  await FirebaseSupportRequests(FirebaseFirestore.instance)
+      .submit(subject, body);
 }
 
 Future<void> showCompassSupport(

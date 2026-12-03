@@ -19,7 +19,13 @@ if (!user.emailVerified || !user.email || user.disabled) {
   throw new Error('The Firebase account must be active and have a verified email.');
 }
 
-await getFirestore(app).collection('platformAdmins').doc(user.uid).set({
-  email: user.email.toLowerCase(),
+const firestore = getFirestore(app);
+const grant = firestore.collection('platformAdmins').doc(user.uid);
+const verifiedEmail = user.email.toLowerCase();
+await firestore.runTransaction(async (transaction) => {
+  const existing = await transaction.get(grant);
+  if (existing.get('email') !== verifiedEmail) {
+    transaction.set(grant, { email: verifiedEmail });
+  }
 });
 process.stdout.write('Platform reviewer access granted.\n');

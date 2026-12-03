@@ -482,15 +482,26 @@ class FirebaseSchoolRegistrationRepository
   );
 
   @override
-  Future<bool> canReviewApplications() async {
+  Future<bool> canReviewApplications() async =>
+      (await platformAdminAccess()).canReview;
+
+  Future<({bool canReview, bool canReadSupport})> platformAdminAccess() async {
+    const noAccess = (canReview: false, canReadSupport: false);
     final user = auth.currentUser;
     final email = user?.email?.trim().toLowerCase();
-    if (user == null || email == null || !user.emailVerified) return false;
+    if (user == null || email == null || !user.emailVerified) return noAccess;
     final grant = await firestore
         .collection('platformAdmins')
         .doc(user.uid)
         .get(const GetOptions(source: Source.server));
-    return auth.currentUser?.uid == user.uid && grant.data()?['email'] == email;
+    final permissions = grant.data();
+    if (auth.currentUser?.uid != user.uid || permissions?['email'] != email) {
+      return noAccess;
+    }
+    return (
+      canReview: true,
+      canReadSupport: permissions?['canReadSupport'] == true,
+    );
   }
 
   Future<List<RegisteredSchool>> listAdminSchools() async {

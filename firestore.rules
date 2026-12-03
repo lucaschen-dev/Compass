@@ -23,8 +23,12 @@ service cloud.firestore {
         && request.auth.token.email is string;
     }
 
+    function platformGrant(uid) {
+      return /databases/$(database)/documents/platformAdmins/$(uid);
+    }
+
     function platformReviewer() {
-      let grant = /databases/$(database)/documents/platformAdmins/$(request.auth.uid);
+      let grant = platformGrant(request.auth.uid);
       return verifiedEmail() && activeAccount(request.auth.uid) && exists(grant)
         && get(grant).data.email == request.auth.token.email.lower();
     }
@@ -273,7 +277,9 @@ service cloud.firestore {
         && request.resource.data.body.trim().size() >= 1
         && request.resource.data.body.size() <= 4000
         && request.resource.data.createdAt == request.time;
-      allow read, update, delete: if false;
+      allow read: if platformReviewer()
+        && get(platformGrant(request.auth.uid)).data.get('canReadSupport', false) == true;
+      allow update, delete: if false;
     }
 
     // Only the approved public catalogue is available before sign-in.

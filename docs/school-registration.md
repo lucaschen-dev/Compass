@@ -6,7 +6,7 @@ Applicants verify their email when they submit. Existing Compass users can sign 
 
 ## Review applications
 
-Platform reviewers open **Find Your School → Review applications** and sign in with their verified Compass account. To grant an account reviewer access, a trusted operator can use existing Google Cloud application-default credentials from the repository root.
+Platform reviewers use **Admin Login** on the welcome page, then open **School applications**. To grant an account reviewer access, a trusted operator can use existing Google Cloud application-default credentials from the repository root.
 
 ```sh
 npm --prefix functions ci
@@ -14,6 +14,8 @@ node functions/grant-platform-admin.js PROJECT_ID VERIFIED_EMAIL
 ```
 
 The command finds the verified Firebase account and creates a private UID-scoped grant. Run it for each approved platform reviewer. Revoke access by removing that account's grant from `platformAdmins` in Firebase Console. Project administrators can also inspect application documents in Firebase Console under `schoolApplications`.
+
+An approved support operator can open **Support inbox** after **Admin Login**. Set the boolean `canReadSupport` to true on that operator's existing `platformAdmins` grant to give them access.
 
 Review the school's authority, WebCal availability and uploaded attachments. Reject an application or approve it with one to three verified-domain school administrator addresses. Approval publishes the school, reserves its domain and assigns its administrators in one transaction. The school appears in **Find Your School** on its next load.
 
