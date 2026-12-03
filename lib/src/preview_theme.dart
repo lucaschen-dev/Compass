@@ -34,6 +34,7 @@ ThemeData localCompassTheme(Brightness brightness) {
     scaffoldBackgroundColor: background,
   );
   return base.copyWith(
+    splashFactory: NoSplash.splashFactory,
     textTheme: base.textTheme
         .apply(fontFamily: 'Inter')
         .copyWith(
@@ -124,6 +125,9 @@ ThemeData localCompassTheme(Brightness brightness) {
       ),
     ),
     dividerTheme: DividerThemeData(color: line, thickness: 1, space: 1),
+    listTileTheme: ListTileThemeData(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         minimumSize: const Size(0, 52),

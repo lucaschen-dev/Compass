@@ -1,4 +1,5 @@
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
+import 'package:flutter/cupertino.dart' show CupertinoSwitch;
 import 'package:material_ui/material_ui.dart';
 
 import 'school_demo.dart';
@@ -305,7 +306,7 @@ class _DemoAcademicsPageState extends State<DemoAcademicsPage> {
         DecoratedBox(
           decoration: BoxDecoration(
             color: theme.colorScheme.surfaceContainerLow,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(16),
           ),
           child: ExpansionTile(
             key: PageStorageKey('${school.id}-graduation'),
@@ -316,12 +317,17 @@ class _DemoAcademicsPageState extends State<DemoAcademicsPage> {
             title: const Text('Graduation Requirements'),
             children: [
               if (widget.onUcInterestChanged != null)
-                SwitchListTile(
-                  title: const Text('UC admission requirements'),
-                  value: widget.ucInterest,
-                  onChanged: (value) => appSave(
-                    context,
-                    () => widget.onUcInterestChanged!(value),
+                MergeSemantics(
+                  child: ListTile(
+                    title: const Text('UC admission requirements'),
+                    trailing: CupertinoSwitch(
+                      activeTrackColor: theme.colorScheme.primary,
+                      value: widget.ucInterest,
+                      onChanged: (value) => appSave(
+                        context,
+                        () => widget.onUcInterestChanged!(value),
+                      ),
+                    ),
                   ),
                 ),
               _RequirementsCard(

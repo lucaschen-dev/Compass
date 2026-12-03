@@ -759,20 +759,76 @@ service cloud.firestore {
 
           function sendsMessage() {
             let data = request.resource.data;
+            let attachment = data.get('photo', null);
             return messageId.matches('^[A-Za-z0-9_-]{1,128}:[A-Za-z0-9]{20}$')
               && messageId.split(':')[0] == request.auth.uid
-              && data.keys().hasOnly(['senderId', 'text', 'createdAt'])
+              && data.keys().hasOnly(['senderId', 'text', 'createdAt', 'replyTo', 'photo'])
               && data.senderId == request.auth.uid
               && canContact(schoolId, pairId.split(':')[0], pairId.split(':')[1])
-              && communityTextOk(data.text, 4000)
-              && !data.text.matches('^\\s*$')
+              && (validMessageText(data.text) || (data.text == '' && attachment is bytes))
+              && (!('photo' in data) ||
+                (attachment is bytes && attachment.size() > 0 && attachment.size() <= 262144))
+              && (!('replyTo' in data) || validReply(data.replyTo))
               && data.createdAt == request.time;
+          }
+
+          function validMessageText(text) {
+            return communityTextOk(text, 4000) && !text.matches('^\\s*$');
+          }
+
+          function validReply(target) {
+            return target is string && target != messageId
+              && target.matches('^[A-Za-z0-9_-]{1,128}:[A-Za-z0-9]{20}$')
+              && get(/databases/$(database)/documents/schools/$(schoolId)/friendRequests/$(pairId)/messages/$(target))
+                  .data.get('unsentAt', null) == null;
+          }
+
+          function ownsRecentMessage(window) {
+            return resource.data.senderId == request.auth.uid
+              && request.time >= resource.data.createdAt
+              && request.time - resource.data.createdAt <= duration.value(window, 's');
+          }
+
+          function editsMessage() {
+            let next = request.resource.data;
+            let earlier = resource.data.get('editHistory', []);
+            return ownsRecentMessage(900)
+              && earlier.size() < 5 && resource.data.text != ''
+              && next.diff(resource.data).affectedKeys().hasOnly(['text', 'editHistory', 'editedAt'])
+              && next.text != resource.data.text && validMessageText(next.text)
+              && next.editHistory == earlier.concat([resource.data.text])
+              && next.editedAt == request.time;
+          }
+
+          function unsendsMessage() {
+            let next = request.resource.data;
+            return ownsRecentMessage(120)
+              && next.diff(resource.data).affectedKeys().hasOnly([
+                'text', 'unsentAt', 'photo', 'editedAt', 'editHistory', 'reactions'
+              ])
+              && next.text == '' && next.get('unsentAt', null) == request.time
+              && !next.keys().hasAny(['photo', 'editedAt', 'editHistory', 'reactions']);
+          }
+
+          function reactsToMessage() {
+            let uid = request.auth.uid;
+            let next = request.resource.data;
+            let previous = resource.data.get('reactions', {});
+            let reactions = next.reactions;
+            return next.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+              && reactions is map && reactions.size() <= 2
+              && reactions.diff(previous).affectedKeys().hasOnly([uid])
+              && (!(uid in reactions) || reactions[uid] in ['❤️', '👍', '👎', '😂', '‼️', '❓']);
           }
 
           allow get: if messageParticipant();
           allow list: if messageParticipant() && request.query.limit <= 50;
           allow create: if messageParticipant() && sendsMessage();
-          allow update, delete: if false;
+          allow update: if messageParticipant()
+            && resource.data.get('unsentAt', null) == null
+            && canContact(schoolId, pairId.split(':')[0], pairId.split(':')[1])
+            && (editsMessage() || unsendsMessage() || reactsToMessage());
+          allow delete: if false;
         }
       }
 

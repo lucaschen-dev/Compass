@@ -14,7 +14,7 @@ Continue the existing Flutter app and preserve school-scoped data.
 - Campus photos collects dated Photo Gallery posts, with sample organization albums and compressed school-shared uploads.
 - A centered editable profile with Posts/Saved/About sections and a Privacy screen for blocked demo chats.
 - Guide is divided into Dress code, Grade, Faculty & classrooms, Campus life, and Course catalog.
-- Firebase accounts can send same-school friend requests by Compass code or through the opt-in directory. Accepted friends can exchange private direct text messages from Chat or Friends. The local preview retains demo conversations.
+- Firebase accounts can send same-school friend requests by Compass code or through the opt-in directory. Accepted friends can send text and photos, reply, react, edit, and undo send. Mac uses a floating chat launcher with a two-pane workspace. The internal build retains local demo conversations.
 - Courses has live WebCal connection, local import, Month/Week/Day views, offline snapshots, and collapsed manual Graduation Requirements.
 - Maintain and publish the existing fixed Site, then push the reviewed source changes to GitHub.
 

@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 
 import 'app_ui.dart';
@@ -38,60 +39,95 @@ class _CulturePageState extends State<CulturePage> {
   String _query = '';
   @override
   Widget build(BuildContext context) {
-    final sections = [
-      (label: 'Dress code', icon: Icons.checkroom_outlined),
-      (label: 'Grade', icon: Icons.layers_outlined),
-      (label: 'Faculty & classrooms', icon: Icons.apartment_outlined),
-      (label: 'Campus life', icon: Icons.people_outline),
-      (label: 'Course catalog', icon: Icons.menu_book_outlined),
-    ];
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final sections =
+        [
+              (label: 'Dress code', icon: Icons.checkroom_outlined),
+              (label: 'Grade', icon: CupertinoIcons.square_stack),
+              (
+                label: 'Faculty & classrooms',
+                icon: CupertinoIcons.building_2_fill,
+              ),
+              (label: 'Campus life', icon: CupertinoIcons.person_2),
+              (label: 'Course catalog', icon: CupertinoIcons.book),
+            ]
+            .where(
+              (section) =>
+                  _query.isEmpty ||
+                  section.label.toLowerCase().contains(_query) ||
+                  widget.school.guide.any(
+                    (g) =>
+                        '${g.title} ${g.description}'.toLowerCase().contains(
+                          _query,
+                        ) &&
+                        ((section.label == 'Dress code' &&
+                                g.category.toLowerCase().contains('dress')) ||
+                            (section.label == 'Campus life' &&
+                                !g.category.toLowerCase().contains('dress'))),
+                  ),
+            )
+            .toList();
     return ContentColumn(
       children: [
-        Text('Guide', style: Theme.of(context).textTheme.headlineLarge),
-        const SizedBox(height: 24),
+        Text('Guide', style: theme.textTheme.headlineLarge),
+        const SizedBox(height: 17),
         TextField(
-          decoration: const InputDecoration(
-            hintText: 'Search guide',
-            prefixIcon: Icon(Icons.search_rounded),
-          ),
+          decoration: compassSearchDecoration(context, 'Search guide'),
           onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
         ),
-        const SizedBox(height: 28),
-        for (final section in sections)
-          if (_query.isEmpty ||
-              section.label.toLowerCase().contains(_query) ||
-              widget.school.guide.any(
-                (g) =>
-                    '${g.title} ${g.description}'.toLowerCase().contains(
-                      _query,
-                    ) &&
-                    ((section.label == 'Dress code' &&
-                            g.category.toLowerCase().contains('dress')) ||
-                        (section.label == 'Campus life' &&
-                            !g.category.toLowerCase().contains('dress'))),
-              )) ...[
-            ListTile(
-              contentPadding: const EdgeInsets.symmetric(vertical: 18),
-              leading: Icon(section.icon, size: 27),
-              title: Text(
-                section.label,
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              trailing: const Icon(Icons.chevron_right_rounded, size: 22),
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute<void>(
-                  builder: (_) => _GuideSection(
-                    school: widget.school,
-                    title: section.label,
-                    readIds: widget.readIds,
-                    onToggleRead: widget.onToggleRead,
+        const SizedBox(height: 20),
+        if (sections.isEmpty)
+          const Text('No matching sections.')
+        else
+          Material(
+            color: colors.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(16),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              children: [
+                for (final (index, section) in sections.indexed) ...[
+                  if (index > 0) const Divider(indent: 61, endIndent: 16),
+                  ListTile(
+                    shape: const RoundedRectangleBorder(),
+                    minTileHeight: 57,
+                    leading: Container(
+                      width: 32,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        color: colors.primaryContainer,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Icon(
+                        section.icon,
+                        size: 18,
+                        color: colors.primary,
+                      ),
+                    ),
+                    title: Text(
+                      section.label,
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    trailing: const Icon(
+                      CupertinoIcons.chevron_right,
+                      size: 14,
+                    ),
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => _GuideSection(
+                          school: widget.school,
+                          title: section.label,
+                          readIds: widget.readIds,
+                          onToggleRead: widget.onToggleRead,
+                        ),
+                      ),
+                    ),
                   ),
-                ),
-              ),
+                ],
+              ],
             ),
-            const Divider(),
-          ],
+          ),
       ],
     );
   }

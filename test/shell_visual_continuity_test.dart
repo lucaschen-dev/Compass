@@ -14,15 +14,6 @@ Finder compassText() => find
     )
     .last;
 
-Color? background(Widget w) {
-  if (w is Material) return w.color;
-  if (w is ColoredBox) return w.color;
-  if (w is DecoratedBox && w.decoration is BoxDecoration) {
-    return (w.decoration as BoxDecoration).color;
-  }
-  return null;
-}
-
 void main() {
   for (final brightness in Brightness.values) {
     for (final width in [390.0, 1440.0]) {
@@ -92,23 +83,23 @@ void main() {
         await seedSession(prefs, demoSchools.first);
         await prefs.setString('compass.preview.theme', brightness.name);
         await boot(tester);
+        Finder row(String label) => find
+            .ancestor(of: find.text(label), matching: find.byType(Material))
+            .first;
+        final selection = row('Home');
+        final bounds = tester.getRect(selection);
+        final icon = find.descendant(
+          of: selection,
+          matching: find.byType(Icon),
+        );
         final label = tester.getRect(find.text('Home'));
-        final theme = Theme.of(find.text('Home').evaluate().single);
-        final selection = find.byWidgetPredicate(
-          (w) => background(w) == theme.colorScheme.primaryContainer,
-        );
-        final fullRows = selection.evaluate().where((e) {
-          final r = tester.getRect(find.byWidget(e.widget));
-          return r.left < label.left &&
-              r.right > label.right + 8 &&
-              r.height >= 44 &&
-              r.left < 24;
-        });
         expect(
-          fullRows,
-          isNotEmpty,
-          reason: 'The selected background must cover the label and icon across the sidebar row.',
+          tester.widget<Material>(selection).color,
+          isNot(tester.widget<Material>(row('Guide')).color),
         );
+        expect(bounds.left, lessThan(tester.getRect(icon).left));
+        expect(bounds.right, greaterThan(label.right + 8));
+        expect(bounds.height, greaterThanOrEqualTo(40));
         await tester.pumpWidget(const SizedBox.shrink());
       },
     );

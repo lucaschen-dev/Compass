@@ -1,10 +1,11 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 
 import 'app_ui.dart';
+import 'chat_components.dart';
 import 'chat_friend_directory.dart';
 import 'chat_reply_gesture.dart';
 import 'community_models.dart';
@@ -21,17 +22,27 @@ class DemoChatPage extends StatefulWidget {
     required this.school,
     required this.friendIds,
     required this.onAddFriend,
+    this.navigation,
+    this.onClose,
+    this.initialConversation,
+    this.onSelectConversation,
   });
   final CommunityController community;
   final DemoSchool school;
   final Set<String> friendIds;
   final Future<void> Function(String) onAddFriend;
+  final Widget? navigation;
+  final VoidCallback? onClose;
+  final String? initialConversation;
+  final ValueChanged<String>? onSelectConversation;
   @override
   State<DemoChatPage> createState() => _DemoChatPageState();
 }
 
 class _DemoChatPageState extends State<DemoChatPage> {
   String _query = '', _filter = 'All';
+  late String? _selection = widget.initialConversation;
+  bool _split = false;
 
   Future<void> _addFriend() => openSchoolFriendDirectory(
     context,
@@ -59,204 +70,166 @@ class _DemoChatPageState extends State<DemoChatPage> {
     ),
   );
   void _open(ChatThread t) {
-    Navigator.push(
-      context,
-      MaterialPageRoute<void>(
-        builder: (_) => ConversationPage(c: widget.community, threadId: t.id),
-      ),
-    );
+    if (_split) {
+      setState(() => _selection = t.id);
+      widget.onSelectConversation?.call(t.id);
+    } else {
+      Navigator.push(
+        context,
+        chatRoute((_) => ConversationPage(c: widget.community, threadId: t.id)),
+      );
+    }
   }
 
-  Future<void> _actions(ChatThread t) => showModalBottomSheet<void>(
-    context: context,
-    showDragHandle: true,
-    builder: (context) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final action in [
-            (
-              label: t.pinned ? 'Unpin' : 'Pin',
-              icon: Icons.push_pin_outlined,
-              value: 0,
-            ),
-            (
-              label: t.archived ? 'Unarchive' : 'Archive',
-              icon: Icons.archive_outlined,
-              value: 1,
-            ),
-            (
-              label: t.muted ? 'Unmute' : 'Mute',
-              icon: Icons.notifications_off_outlined,
-              value: 2,
-            ),
-            (
-              label: t.unread > 0 ? 'Mark as read' : 'Mark as unread',
-              icon: Icons.mark_chat_unread_outlined,
-              value: 3,
-            ),
-          ])
-            ListTile(
-              leading: Icon(action.icon),
-              title: Text(action.label),
-              onTap: () {
-                Navigator.pop(context);
-                appSave(
-                  this.context,
-                  () => _changeThread(widget.community, t.id, (current) {
-                    return switch (action.value) {
-                      0 => current.copyWith(pinned: !t.pinned),
-                      1 => current.copyWith(archived: !t.archived),
-                      2 => current.copyWith(muted: !t.muted),
-                      _ => current.copyWith(unread: t.unread > 0 ? 0 : 1),
-                    };
-                  }),
-                );
+  Future<void> _actions(BuildContext anchor, ChatThread t) => showChatActions(
+    anchor,
+    actions: [
+      for (final action in [
+        (label: t.pinned ? 'Unpin' : 'Pin', icon: CupertinoIcons.pin, value: 0),
+        (
+          label: t.archived ? 'Unarchive' : 'Archive',
+          icon: CupertinoIcons.archivebox,
+          value: 1,
+        ),
+        (
+          label: t.muted ? 'Unmute' : 'Mute',
+          icon: CupertinoIcons.bell_slash,
+          value: 2,
+        ),
+        (
+          label: t.unread > 0 ? 'Mark as read' : 'Mark as unread',
+          icon: CupertinoIcons.envelope,
+          value: 3,
+        ),
+      ])
+        (
+          label: action.label,
+          icon: action.icon,
+          run: () => appSave(
+            context,
+            () => _changeThread(
+              widget.community,
+              t.id,
+              (current) => switch (action.value) {
+                0 => current.copyWith(pinned: !current.pinned),
+                1 => current.copyWith(archived: !current.archived),
+                2 => current.copyWith(muted: !current.muted),
+                _ => current.copyWith(unread: current.unread > 0 ? 0 : 1),
               },
             ),
-        ],
-      ),
-    ),
+          ),
+        ),
+    ],
   );
+
   @override
-  Widget build(BuildContext context) {
-    final threads =
-        widget.community.threads
-            .where(
-              (t) =>
-                  t.name.toLowerCase().contains(_query) &&
-                  (_filter == 'Archived' ? t.archived : !t.archived) &&
-                  (_filter != 'Unread' || t.unread > 0) &&
-                  (_filter != 'Groups' || t.group),
-            )
-            .toList()
-          ..sort((a, b) {
-            if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
-            final ad = a.messages.lastOrNull?.at ?? DateTime(2000),
-                bd = b.messages.lastOrNull?.at ?? DateTime(2000);
-            return bd.compareTo(ad);
-          });
-    return ContentColumn(
-      children: [
-        Wrap(
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Text('Chat', style: Theme.of(context).textTheme.headlineLarge),
-            Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                TextButton.icon(
-                  onPressed: _addFriend,
-                  icon: const Icon(Icons.person_add_outlined, size: 20),
-                  label: const Text('Add friend'),
-                ),
-                IconButton(
-                  tooltip: 'New chat',
-                  onPressed: _new,
-                  icon: const Icon(Icons.edit_square),
-                ),
-              ],
-            ),
-          ],
-        ),
-        Padding(
-          padding: const EdgeInsets.only(top: 4, bottom: 18),
-          child: Text(
-            'Demo conversations with sample classmates.',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-        ),
-        TextField(
-          decoration: const InputDecoration(
-            hintText: 'Search conversations',
-            prefixIcon: Icon(Icons.search_rounded),
-          ),
-          onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
-        ),
-        const SizedBox(height: 18),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.community,
+    builder: (context, _) {
+      final ordered = [...widget.community.threads]
+        ..sort((a, b) {
+          if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
+          final aDate = a.messages.lastOrNull?.at;
+          final bDate = b.messages.lastOrNull?.at;
+          if (aDate == null) {
+            return bDate == null ? a.name.compareTo(b.name) : 1;
+          }
+          if (bDate == null) return -1;
+          return bDate.compareTo(aDate);
+        });
+      final threads = ordered.where((thread) {
+        if (_filter == 'Archived' ? !thread.archived : thread.archived) {
+          return false;
+        }
+        if (_filter == 'Unread' && thread.unread == 0) return false;
+        if (_filter == 'Groups' && !thread.group) return false;
+        return _query.isEmpty ||
+            thread.name.toLowerCase().contains(_query) ||
+            thread.messages.any(
+              (message) =>
+                  !message.unsent &&
+                  message.text.toLowerCase().contains(_query),
+            );
+      }).toList();
+      final selected =
+          ordered.where((thread) => thread.id == _selection).firstOrNull ??
+          ordered
+              .where((thread) => !thread.archived && !thread.left)
+              .firstOrNull;
+      return ChatWorkspace(
+        navigation: widget.navigation,
+        insetTitleBar: widget.onClose != null,
+        detail: selected == null
+            ? null
+            : ConversationPage(
+                key: ValueKey(selected.id),
+                c: widget.community,
+                threadId: selected.id,
+                embedded: true,
+              ),
+        inbox: (context, split) {
+          _split = split;
+          if (split) _selection = selected?.id;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (final filter in ['All', 'Unread', 'Groups', 'Archived'])
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: ChoiceChip(
-                    label: Text(filter),
-                    selected: _filter == filter,
-                    onSelected: (_) => setState(() => _filter = filter),
-                  ),
-                ),
+              ChatInboxHeader(
+                split: split,
+                onAddFriend: _addFriend,
+                onCompose: _new,
+                onClose: widget.onClose,
+                onSearch: (value) =>
+                    setState(() => _query = value.trim().toLowerCase()),
+                filter: _filter,
+                onFilter: (value) => setState(() => _filter = value),
+              ),
+              const Divider(),
+              Expanded(
+                child: threads.isEmpty
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(20),
+                          child: Text(
+                            _query.isEmpty && _filter == 'All'
+                                ? 'Start a conversation with a sample classmate.'
+                                : 'No conversations match this view.',
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      )
+                    : ListView.builder(
+                        padding: const EdgeInsets.fromLTRB(9, 6, 9, 16),
+                        itemCount: threads.length,
+                        itemBuilder: (context, index) {
+                          final t = threads[index];
+                          final last = t.messages.lastOrNull;
+                          return ChatThreadRow(
+                            key: ValueKey(t.id),
+                            name: t.name,
+                            preview: t.draft.isNotEmpty
+                                ? 'Draft: ${t.draft}'
+                                : t.left
+                                ? 'Conversation unavailable'
+                                : last == null
+                                ? null
+                                : _demoMessagePreview(last),
+                            time: last == null ? null : relativeTime(last.at),
+                            selected: split && t.id == selected?.id,
+                            unread: t.unread > 0,
+                            pinned: t.pinned,
+                            muted: t.muted,
+                            onTap: () => _open(t),
+                            onActions: () => _actions(context, t),
+                          );
+                        },
+                      ),
+              ),
             ],
-          ),
-        ),
-        const SizedBox(height: 18),
-        if (threads.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 32),
-            child: Text(
-              _query.isEmpty && _filter == 'All'
-                  ? 'Start a conversation with a sample classmate.'
-                  : 'No conversations match this view.',
-            ),
-          ),
-        for (final t in threads) ...[
-          ListTile(
-            contentPadding: const EdgeInsets.symmetric(vertical: 14),
-            leading: StudentAvatar(name: t.name),
-            title: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    t.name,
-                    style: Theme.of(context).textTheme.titleMedium,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                if (t.muted)
-                  const Icon(Icons.notifications_off_outlined, size: 15),
-                if (t.pinned) const Icon(Icons.push_pin_outlined, size: 15),
-              ],
-            ),
-            subtitle: Text(
-              t.draft.isNotEmpty
-                  ? 'Draft: ${t.draft}'
-                  : t.left
-                  ? 'Conversation unavailable'
-                  : t.messages.lastOrNull?.unsent == true
-                  ? 'Message unsent'
-                  : t.messages.lastOrNull?.photo != null
-                  ? 'Photo'
-                  : t.messages.lastOrNull?.text ?? 'Say hello',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            trailing: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(
-                  t.messages.lastOrNull == null
-                      ? ''
-                      : relativeTime(t.messages.last.at),
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                if (t.unread > 0) ...[
-                  const SizedBox(height: 6),
-                  Badge(label: Text('${t.unread}')),
-                ],
-              ],
-            ),
-            onTap: () => _open(t),
-            onLongPress: () => _actions(t),
-          ),
-          const Divider(),
-        ],
-      ],
-    );
-  }
+          );
+        },
+      );
+    },
+  );
 }
 
 Future<void> _changeThread(
@@ -443,9 +416,15 @@ class _NewChatState extends State<_NewChat> {
 }
 
 class ConversationPage extends StatefulWidget {
-  const ConversationPage({super.key, required this.c, required this.threadId});
+  const ConversationPage({
+    super.key,
+    required this.c,
+    required this.threadId,
+    this.embedded = false,
+  });
   final CommunityController c;
   final String threadId;
+  final bool embedded;
   @override
   State<ConversationPage> createState() => _ConversationPageState();
 }
@@ -455,6 +434,8 @@ class _ConversationPageState extends State<ConversationPage> {
   final _composerFocus = FocusNode();
   final _messages = ScrollController();
   String? _replyTo, _photo, _enteringMessage;
+  ChatMessage? _editing;
+  ({TextEditingValue draft, String? reply, String? photo})? _beforeEdit;
   bool _busy = false;
   Timer? _draft;
   ChatThread get thread =>
@@ -485,6 +466,7 @@ class _ConversationPageState extends State<ConversationPage> {
   }
 
   void _draftChanged(String value) {
+    if (_editing != null) return;
     _draft?.cancel();
     _draft = Timer(const Duration(milliseconds: 500), () {
       _saveDraft(value);
@@ -501,16 +483,31 @@ class _ConversationPageState extends State<ConversationPage> {
     final text = _text.text;
     final replyTo = _replyTo;
     final photo = _photo;
-    if (_busy || _unavailable || (text.trim().isEmpty && photo == null)) return;
-    final blocked = await TextModeration.blockReason(text);
-    if (blocked != null) {
-      if (mounted) showAppError(context, blocked);
+    final editing = _editing;
+    final composing =
+        _text.value.isComposingRangeValid && !_text.value.composing.isCollapsed;
+    if (_busy ||
+        _unavailable ||
+        composing ||
+        (text.trim().isEmpty && photo == null)) {
       return;
     }
-    final previousMessageId = thread.messages.lastOrNull?.id;
     _draft?.cancel();
     setState(() => _busy = true);
     try {
+      final blocked = await TextModeration.blockReason(text);
+      if (!mounted) return;
+      if (blocked != null) {
+        if (editing == null) _saveDraft(text);
+        showAppError(context, blocked);
+        return;
+      }
+      if (editing != null) {
+        await _modify(editing, text: text.trim());
+        if (mounted) setState(_finishEdit);
+        return;
+      }
+      final previousMessageId = thread.messages.lastOrNull?.id;
       await widget.c.send(
         thread.id,
         text: text,
@@ -534,7 +531,7 @@ class _ConversationPageState extends State<ConversationPage> {
       }
     } catch (_) {
       if (mounted) {
-        if (_draft?.isActive != true) _saveDraft(_text.text);
+        if (editing == null && _draft?.isActive != true) _saveDraft(_text.text);
         showAppError(context, 'Could not save this message.');
       }
     } finally {
@@ -560,8 +557,11 @@ class _ConversationPageState extends State<ConversationPage> {
   }
 
   void _startReply(ChatMessage message) {
-    if (_unavailable || message.unsent) return;
-    setState(() => _replyTo = message.id);
+    if (_unavailable || message.unsent || _busy) return;
+    setState(() {
+      if (_editing != null) _finishEdit();
+      _replyTo = message.id;
+    });
     _composerFocus.requestFocus();
   }
 
@@ -571,165 +571,135 @@ class _ConversationPageState extends State<ConversationPage> {
         return current.copyWith(
           messages: [
             for (final m in current.messages)
-              if (m.id == message.id && !m.unsent)
-                m.copyWith(
-                  text: text,
-                  edited: text != null ? true : null,
-                  reaction: reaction,
-                )
+              if (m.id != message.id || m.unsent)
+                m
+              else if (text != null && text != m.text)
+                if (m.canEdit(DateTime.now()))
+                  m.copyWith(
+                    text: text,
+                    edited: true,
+                    editHistory: [...m.editHistory, m.text],
+                  )
+                else
+                  throw StateError('This message can no longer be edited.')
               else
-                m,
+                m.copyWith(reaction: reaction),
           ],
         );
       });
-  Future<void> _edit(ChatMessage message) async {
-    final controller = TextEditingController(text: message.text);
-    final text = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Edit message'),
-        content: TextField(
-          controller: controller,
-          minLines: 1,
-          maxLines: 5,
-          maxLength: 2000,
+
+  void _startEdit(ChatMessage message) {
+    if (_unavailable || _busy || !message.canEdit(DateTime.now())) return;
+    if (_draft?.isActive == true) _saveDraft(_text.text);
+    _draft?.cancel();
+    setState(() {
+      _beforeEdit ??= (draft: _text.value, reply: _replyTo, photo: _photo);
+      _editing = message;
+      _replyTo = null;
+      _photo = null;
+      _text.value = TextEditingValue(
+        text: message.text,
+        selection: TextSelection.collapsed(offset: message.text.length),
+      );
+    });
+    _composerFocus.requestFocus();
+  }
+
+  void _finishEdit() {
+    if (_beforeEdit case final saved?) {
+      _text.value = saved.draft;
+      _replyTo = saved.reply;
+      _photo = saved.photo;
+    }
+    _beforeEdit = null;
+    _editing = null;
+  }
+
+  Future<void> _removeMessage(ChatMessage message) async {
+    if (await confirmAction(
+          context,
+          title: 'Delete this message for you?',
+          action: 'Delete',
+        ) &&
+        mounted) {
+      await appSave(
+        context,
+        () => _changeThread(
+          widget.c,
+          widget.threadId,
+          (current) => current.copyWith(
+            messages: current.messages
+                .where((m) => m.id != message.id)
+                .toList(),
+          ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () {
-              if (controller.text.trim().isNotEmpty) {
-                Navigator.pop(context, controller.text.trim());
-              }
-            },
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
-    controller.dispose();
-    if (text != null && mounted) {
-      final blocked = await TextModeration.blockReason(text);
-      if (!mounted) return;
-      if (blocked != null) {
-        showAppError(context, blocked);
-        return;
-      }
-      await appSave(context, () => _modify(message, text: text));
+      );
     }
   }
 
-  Future<void> _actions(ChatMessage message) => showModalBottomSheet<void>(
-    context: context,
-    showDragHandle: true,
-    builder: (sheetContext) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (!message.unsent && !_unavailable)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  for (final reaction in ['👍', '❤️', '😂', '🙏'])
-                    TextButton(
-                      onPressed: () {
-                        Navigator.pop(sheetContext);
-                        appSave(
-                          context,
-                          () => _modify(
-                            message,
-                            reaction: message.reaction == reaction
-                                ? ''
-                                : reaction,
-                          ),
-                        );
-                      },
-                      child: Text(
-                        reaction,
-                        style: const TextStyle(fontSize: 24),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          if (!message.unsent) ...[
-            if (!_unavailable)
-              ListTile(
-                leading: const Icon(Icons.reply_rounded),
-                title: const Text('Reply'),
-                onTap: () {
-                  Navigator.pop(sheetContext);
-                  _startReply(message);
-                },
-              ),
-            if (message.text.isNotEmpty)
-              ListTile(
-                leading: const Icon(Icons.copy_rounded),
-                title: const Text('Copy'),
-                onTap: () {
-                  Clipboard.setData(ClipboardData(text: message.text));
-                  Navigator.pop(sheetContext);
-                },
-              ),
-            if (message.authorId == 'me' && !_unavailable)
-              ListTile(
-                leading: const Icon(Icons.edit_outlined),
-                title: const Text('Edit'),
-                onTap: () {
-                  Navigator.pop(sheetContext);
-                  _edit(message);
-                },
-              ),
-            if (message.canUnsend(DateTime.now()))
-              ListTile(
-                leading: const Icon(Icons.undo_rounded),
-                title: const Text('Unsend'),
-                onTap: () {
-                  Navigator.pop(sheetContext);
-                  appSave(
-                    context,
-                    () =>
-                        widget.c.retract(thread.id, message.id, DateTime.now()),
-                  );
-                },
-              ),
-          ],
-          ListTile(
-            leading: const Icon(Icons.delete_outline),
-            title: const Text('Delete for me'),
-            onTap: () async {
-              Navigator.pop(sheetContext);
-              if (await confirmAction(
-                context,
-                title: 'Delete this message for you?',
-                action: 'Delete',
-              )) {
-                if (mounted) {
-                  await appSave(
-                    context,
-                    () => _changeThread(
-                      widget.c,
-                      widget.threadId,
-                      (current) => current.copyWith(
-                        messages: current.messages
-                            .where((m) => m.id != message.id)
-                            .toList(),
-                      ),
-                    ),
-                  );
-                }
-              }
+  Future<void> _actions(BuildContext anchor, ChatMessage message) {
+    final canRespond = !message.unsent && !_unavailable;
+    final now = DateTime.now();
+    return showChatActions(
+      anchor,
+      selectedReaction: message.reaction,
+      alignTrailing: message.authorId == 'me',
+      onReact: canRespond
+          ? (reaction) {
+              unawaited(
+                appSave(
+                  context,
+                  () => _modify(
+                    message,
+                    reaction: message.reaction == reaction ? '' : reaction,
+                  ),
+                ),
+              );
+            }
+          : null,
+      actions: [
+        if (canRespond)
+          (
+            label: 'Reply',
+            icon: CupertinoIcons.reply,
+            run: () => _startReply(message),
+          ),
+        if (canRespond && message.canEdit(now))
+          (
+            label: 'Edit',
+            icon: CupertinoIcons.pencil,
+            run: () => _startEdit(message),
+          ),
+        if (canRespond && message.canUnsend(now))
+          (
+            label: 'Undo Send',
+            icon: CupertinoIcons.arrow_uturn_left,
+            run: () {
+              unawaited(
+                appSave(
+                  context,
+                  () => widget.c.retract(thread.id, message.id, DateTime.now()),
+                ),
+              );
             },
           ),
-        ],
-      ),
-    ),
-  );
+        if (!message.unsent && message.text.isNotEmpty)
+          (
+            label: 'Copy',
+            icon: CupertinoIcons.doc_on_doc,
+            run: () {
+              unawaited(Clipboard.setData(ClipboardData(text: message.text)));
+            },
+          ),
+        (
+          label: 'Delete for me',
+          icon: CupertinoIcons.trash,
+          run: () => _removeMessage(message),
+        ),
+      ],
+    );
+  }
+
   Future<void> _info() => showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
@@ -831,37 +801,53 @@ class _ConversationPageState extends State<ConversationPage> {
       ),
     ),
   );
+  KeyEventResult _enter(FocusNode _, KeyEvent event) {
+    final value = _text.value;
+    final enter =
+        event.logicalKey == LogicalKeyboardKey.enter ||
+        event.logicalKey == LogicalKeyboardKey.numpadEnter;
+    if (!enter ||
+        (value.isComposingRangeValid && !value.composing.isCollapsed)) {
+      return KeyEventResult.ignored;
+    }
+    if (event is KeyRepeatEvent) return KeyEventResult.handled;
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (HardwareKeyboard.instance.isShiftPressed) {
+      final selection = value.selection;
+      final end = selection.isValid ? selection.end : value.text.length;
+      final start = selection.isValid ? selection.start : end;
+      final next = value.text.replaceRange(start, end, '\n');
+      if (next.length <= 2000) {
+        _text.value = TextEditingValue(
+          text: next,
+          selection: TextSelection.collapsed(offset: start + 1),
+        );
+        _draftChanged(next);
+      }
+    } else {
+      unawaited(_send());
+    }
+    return KeyEventResult.handled;
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.c,
     builder: (context, _) {
       final t = thread;
-      final reply = t.messages.where((m) => m.id == _replyTo).firstOrNull;
+      final byId = {for (final message in t.messages) message.id: message};
       return Scaffold(
-        appBar: AppBar(
-          titleSpacing: 0,
-          title: InkWell(
-            onTap: _info,
-            child: Row(
-              children: [
-                StudentAvatar(name: t.name, radius: 18),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    t.name,
-                    style: Theme.of(context).textTheme.titleMedium,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
-            ),
-          ),
+        backgroundColor: chatCanvasColor(context),
+        appBar: chatAppBar(
+          context,
+          name: t.name,
+          embedded: widget.embedded,
+          onTitlePressed: _info,
           actions: [
             IconButton(
-              tooltip: 'Conversation info',
               onPressed: _info,
-              icon: const Icon(Icons.more_horiz),
+              tooltip: 'Conversation info',
+              icon: const Icon(CupertinoIcons.info_circle),
             ),
           ],
         ),
@@ -873,223 +859,44 @@ class _ConversationPageState extends State<ConversationPage> {
               child: Column(
                 children: [
                   Expanded(
-                    child: ListView.builder(
-                      controller: _messages,
-                      reverse: true,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 20,
-                      ),
-                      itemCount: t.messages.length,
-                      findChildIndexCallback: (key) {
-                        final index = t.messages.indexWhere(
-                          (message) => key == ValueKey(message.id),
-                        );
-                        return index == -1
-                            ? null
-                            : t.messages.length - 1 - index;
-                      },
-                      itemBuilder: (context, index) {
-                        final m = t.messages[t.messages.length - 1 - index];
-                        final own = m.authorId == 'me';
-                        final quoted = t.messages
-                            .where((v) => v.id == m.replyTo)
-                            .firstOrNull;
-                        final l10n = MaterialLocalizations.of(context);
-                        final row = Align(
-                          alignment: own
-                              ? Alignment.centerRight
-                              : Alignment.centerLeft,
-                          child: ConstrainedBox(
-                            constraints: BoxConstraints(
-                              maxWidth:
-                                  MediaQuery.sizeOf(context).width
-                                      .clamp(0, 900) *
-                                  .78,
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.only(bottom: 16),
-                              child: Column(
-                                crossAxisAlignment: own
-                                    ? CrossAxisAlignment.end
-                                    : CrossAxisAlignment.start,
-                                children: [
-                                  SwipeReply(
-                                    key: ValueKey('reply-${m.id}'),
-                                    onActions: () => _actions(m),
-                                    onReply: m.unsent || _unavailable
-                                        ? null
-                                        : () => _startReply(m),
-                                    child: DecoratedBox(
-                                      decoration: BoxDecoration(
-                                        color: own
-                                            ? Theme.of(context)
-                                                  .colorScheme
-                                                  .primaryContainer
-                                            : Theme.of(context)
-                                                  .colorScheme
-                                                  .surfaceContainerLow,
-                                        borderRadius: BorderRadius.circular(16),
-                                      ),
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 14,
-                                          vertical: 12,
-                                        ),
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            if (t.group && !own && !m.unsent)
-                                              Padding(
-                                                padding: const EdgeInsets.only(
-                                                  bottom: 8,
-                                                ),
-                                                child: Text(
-                                                  widget.c.authorName(
-                                                    m.authorId,
-                                                  ),
-                                                  style: Theme.of(context)
-                                                      .textTheme
-                                                      .labelLarge,
-                                                ),
-                                              ),
-                                            if (quoted != null && !m.unsent)
-                                              _Quote(
-                                                name: widget.c.authorName(
-                                                  quoted.authorId,
-                                                ),
-                                                text: quoted.unsent
-                                                    ? 'Message unsent'
-                                                    : quoted.photo != null
-                                                    ? 'Photo'
-                                                    : quoted.text,
-                                              ),
-                                            if (m.photo != null && !m.unsent)
-                                              Padding(
-                                                padding: const EdgeInsets.only(
-                                                  bottom: 8,
-                                                ),
-                                                child: InkWell(
-                                                  onTap: () => Navigator.push(
-                                                    context,
-                                                    MaterialPageRoute<void>(
-                                                      builder: (_) => Scaffold(
-                                                        appBar: AppBar(),
-                                                        body: InteractiveViewer(
-                                                          child: Center(
-                                                            child: Image.memory(
-                                                              base64Decode(
-                                                                m.photo!,
-                                                              ),
-                                                            ),
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    ),
-                                                  ),
-                                                  child: ClipRRect(
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                          10,
-                                                        ),
-                                                    child: Image.memory(
-                                                      base64Decode(m.photo!),
-                                                      width: 240,
-                                                      fit: BoxFit.cover,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                            if (m.text.isNotEmpty || m.unsent)
-                                              Text(
-                                                m.unsent
-                                                    ? 'Message unsent'
-                                                    : m.text,
-                                                style: Theme.of(context)
-                                                    .textTheme
-                                                    .bodyLarge
-                                                    ?.copyWith(
-                                                      fontStyle: m.unsent
-                                                          ? FontStyle.italic
-                                                          : null,
-                                                    ),
-                                              ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 5),
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      if (m.reaction?.isNotEmpty == true)
-                                        Padding(
-                                          padding: const EdgeInsets.only(
-                                            right: 8,
-                                          ),
-                                          child: Text(m.reaction!),
-                                        ),
-                                      Text(
-                                        '${m.edited ? 'Edited · ' : ''}${l10n.formatTimeOfDay(TimeOfDay.fromDateTime(m.at))}',
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .bodySmall,
-                                      ),
-                                      IconButton(
-                                        tooltip: 'Message actions',
-                                        visualDensity: VisualDensity.compact,
-                                        constraints: const BoxConstraints(
-                                          minWidth: 26,
-                                          minHeight: 26,
-                                        ),
-                                        padding: const EdgeInsets.only(left: 6),
-                                        icon: const Icon(
-                                          Icons.more_horiz,
-                                          size: 16,
-                                        ),
-                                        onPressed: () => _actions(m),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ),
+                    child: t.messages.isEmpty
+                        ? const Center(child: Text('No messages yet.'))
+                        : ListView.builder(
+                            controller: _messages,
+                            reverse: true,
+                            padding: const EdgeInsets.fromLTRB(16, 14, 16, 9),
+                            itemCount: t.messages.length,
+                            findChildIndexCallback: (key) {
+                              final index = t.messages.indexWhere(
+                                (m) => key == ValueKey(m.id),
+                              );
+                              return index < 0
+                                  ? null
+                                  : t.messages.length - index - 1;
+                            },
+                            itemBuilder: (context, index) {
+                              final position = t.messages.length - 1 - index;
+                              final message = t.messages[position];
+                              return KeyedSubtree(
+                                key: ValueKey(message.id),
+                                child: _messageRow(
+                                  context,
+                                  message,
+                                  earlier: position > 0
+                                      ? t.messages[position - 1]
+                                      : null,
+                                  later: position + 1 < t.messages.length
+                                      ? t.messages[position + 1]
+                                      : null,
+                                  quoted: byId[message.replyTo],
+                                ),
+                              );
+                            },
                           ),
-                        );
-                        return KeyedSubtree(
-                          key: ValueKey(m.id),
-                          child:
-                              _enteringMessage == m.id &&
-                                  !MediaQuery.disableAnimationsOf(context)
-                              ? TweenAnimationBuilder<double>(
-                                  tween: Tween(begin: 0, end: 1),
-                                  duration: const Duration(milliseconds: 200),
-                                  curve: Curves.easeOutCubic,
-                                  child: row,
-                                  onEnd: () {
-                                    if (_enteringMessage == m.id) {
-                                      _enteringMessage = null;
-                                    }
-                                  },
-                                  builder: (context, value, child) =>
-                                      Transform.translate(
-                                        offset: Offset(0, 10 * (1 - value)),
-                                        child: Opacity(
-                                          opacity: .55 + .45 * value,
-                                          child: child,
-                                        ),
-                                      ),
-                                )
-                              : row,
-                        );
-                      },
-                    ),
                   ),
                   if (_unavailable)
                     Padding(
-                      padding: const EdgeInsets.all(24),
+                      padding: const EdgeInsets.all(20),
                       child: Text(
                         t.group
                             ? 'You left this demo group.'
@@ -1097,138 +904,7 @@ class _ConversationPageState extends State<ConversationPage> {
                       ),
                     )
                   else
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
-                      child: Column(
-                        children: [
-                          AnimatedSwitcher(
-                            duration: MediaQuery.disableAnimationsOf(context)
-                                ? Duration.zero
-                                : const Duration(milliseconds: 160),
-                            child: reply == null
-                                ? const SizedBox.shrink()
-                                : Row(
-                                    key: ValueKey(reply.id),
-                                    children: [
-                                      Expanded(
-                                        child: _Quote(
-                                          name:
-                                              'Replying to ${widget.c.authorName(reply.authorId)}',
-                                          text: reply.unsent
-                                              ? 'Message unsent'
-                                              : reply.photo != null
-                                              ? 'Photo'
-                                              : reply.text,
-                                        ),
-                                      ),
-                                      IconButton(
-                                        tooltip: 'Cancel reply',
-                                        onPressed: () =>
-                                            setState(() => _replyTo = null),
-                                        icon: const Icon(Icons.close),
-                                      ),
-                                    ],
-                                  ),
-                          ),
-                          if (_photo != null)
-                            Row(
-                              children: [
-                                Image.memory(
-                                  base64Decode(_photo!),
-                                  height: 70,
-                                  width: 70,
-                                  fit: BoxFit.cover,
-                                ),
-                                IconButton(
-                                  tooltip: 'Remove attachment',
-                                  onPressed: () =>
-                                      setState(() => _photo = null),
-                                  icon: const Icon(Icons.close),
-                                ),
-                              ],
-                            ),
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              IconButton(
-                                tooltip: 'Attach photo',
-                                onPressed: _busy
-                                    ? null
-                                    : () async {
-                                        try {
-                                          final photo = await choosePhoto();
-                                          if (photo != null && mounted) {
-                                            setState(() => _photo = photo);
-                                          }
-                                        } catch (e) {
-                                          if (mounted && context.mounted) {
-                                            showAppError(
-                                              context,
-                                              e is ArgumentError
-                                                  ? e.message.toString()
-                                                  : 'Could not read photo.',
-                                            );
-                                          }
-                                        }
-                                      },
-                                icon: const Icon(Icons.add),
-                              ),
-                              Expanded(
-                                child: Focus(
-                                  canRequestFocus: false,
-                                  onKeyEvent: (_, event) {
-                                    final composing = _text.value.composing;
-                                    if (event is! KeyDownEvent ||
-                                        (event.logicalKey !=
-                                                LogicalKeyboardKey.enter &&
-                                            event.logicalKey !=
-                                                LogicalKeyboardKey.numpadEnter) ||
-                                        HardwareKeyboard.instance.isShiftPressed ||
-                                        (composing.isValid &&
-                                            !composing.isCollapsed)) {
-                                      return KeyEventResult.ignored;
-                                    }
-                                    unawaited(_send());
-                                    return KeyEventResult.handled;
-                                  },
-                                  child: TextField(
-                                    controller: _text,
-                                    focusNode: _composerFocus,
-                                    onChanged: _draftChanged,
-                                    minLines: 1,
-                                    maxLines: 5,
-                                    maxLength: 2000,
-                                    decoration: const InputDecoration(
-                                      hintText: 'Message',
-                                      counterText: '',
-                                    ),
-                                    textInputAction: TextInputAction.send,
-                                    onSubmitted: (_) => _send(),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              ValueListenableBuilder<TextEditingValue>(
-                                valueListenable: _text,
-                                builder: (context, input, child) =>
-                                    IconButton.filled(
-                                      tooltip: 'Send message',
-                                      onPressed:
-                                          _busy ||
-                                              (input.text.trim().isEmpty &&
-                                                  _photo == null)
-                                          ? null
-                                          : _send,
-                                      icon: const Icon(
-                                        Icons.arrow_upward_rounded,
-                                      ),
-                                    ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
+                    _composer(byId[_replyTo]),
                 ],
               ),
             ),
@@ -1237,37 +913,229 @@ class _ConversationPageState extends State<ConversationPage> {
       );
     },
   );
-}
 
-class _Quote extends StatelessWidget {
-  const _Quote({required this.name, required this.text});
-  final String name, text;
-  @override
-  Widget build(BuildContext context) => Container(
-    width: double.infinity,
-    margin: const EdgeInsets.only(bottom: 8),
-    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-    decoration: BoxDecoration(
-      color: Theme.of(context).colorScheme.surface.withValues(alpha: .55),
-      border: Border(
-        left: BorderSide(
-          color: Theme.of(context).colorScheme.primary,
-          width: 2,
+  Widget _messageRow(
+    BuildContext context,
+    ChatMessage message, {
+    ChatMessage? earlier,
+    ChatMessage? later,
+    ChatMessage? quoted,
+  }) {
+    final theme = Theme.of(context);
+    final own = message.authorId == 'me';
+    final reaction = message.reaction ?? '';
+    final showReactionBelow = !usesMacChatLauncher && reaction.isNotEmpty;
+    final above = _joined(earlier, message);
+    final below = _joined(message, later);
+    final time = message.at.toLocal();
+    final l10n = MaterialLocalizations.of(context);
+    final startsGroup =
+        earlier == null ||
+        time.difference(earlier.at).inMinutes >= 35 ||
+        !DateUtils.isSameDay(time, earlier.at.toLocal());
+    final row = Builder(
+      builder: (anchor) => SwipeReply(
+        onActions: () => _actions(anchor, message),
+        onReply: _unavailable || message.unsent
+            ? null
+            : () => _startReply(message),
+        child: Column(
+          crossAxisAlignment: own
+              ? CrossAxisAlignment.end
+              : CrossAxisAlignment.start,
+          children: [
+            if (startsGroup)
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Text(
+                    '${l10n.formatShortDate(time)} · ${l10n.formatTimeOfDay(TimeOfDay.fromDateTime(time))}',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ),
+              ),
+            if (message.unsent)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text(
+                  'Message unsent',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontStyle: FontStyle.italic,
+                  ),
+                ),
+              )
+            else ...[
+              if (thread.group && !own && !above)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(7, 3, 7, 3),
+                  child: Text(
+                    widget.c.authorName(message.authorId),
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ),
+              ChatBubble(
+                own: own,
+                joinedAbove: above,
+                joinedBelow: below,
+                reactions: [if (reaction.isNotEmpty) reaction],
+                quote: message.replyTo == null
+                    ? null
+                    : ChatQuote(
+                        name: quoted == null
+                            ? 'Reply'
+                            : widget.c.authorName(quoted.authorId),
+                        text: quoted == null
+                            ? 'Earlier message'
+                            : _demoMessagePreview(quoted),
+                      ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (message.photo case final photo?) ChatPhoto(data: photo),
+                    if (message.text.isNotEmpty)
+                      Text(message.text, style: chatMessageStyle(context, own)),
+                  ],
+                ),
+              ),
+            ],
+            if (showReactionBelow || message.edited)
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (showReactionBelow)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: Text(reaction, style: theme.textTheme.bodySmall),
+                    ),
+                  if (message.editHistory.isNotEmpty)
+                    TextButton(
+                      onPressed: () =>
+                          showChatEditHistory(context, message.editHistory),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      child: const Text('Edited'),
+                    )
+                  else if (message.edited)
+                    Text('Edited', style: theme.textTheme.bodySmall),
+                ],
+              ),
+            SizedBox(height: below ? 3 : 10),
+          ],
         ),
       ),
-      borderRadius: BorderRadius.circular(6),
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(name, style: Theme.of(context).textTheme.labelLarge),
-        Text(
-          text,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.bodySmall,
+    );
+    if (_enteringMessage != message.id ||
+        MediaQuery.disableAnimationsOf(context)) {
+      return row;
+    }
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 200),
+      curve: Curves.easeOutCubic,
+      onEnd: () {
+        if (_enteringMessage == message.id) _enteringMessage = null;
+      },
+      child: row,
+      builder: (context, value, child) => Transform.translate(
+        offset: Offset(0, 9 * (1 - value)),
+        child: Opacity(opacity: .55 + .45 * value, child: child),
+      ),
+    );
+  }
+
+  Widget _composer(ChatMessage? reply) => Column(
+    children: [
+      const Divider(),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
+        child: Column(
+          children: [
+            AnimatedSize(
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 160),
+              child: switch ((_editing, reply)) {
+                (final editing?, _) => _composerContext(
+                  'Editing message',
+                  editing.text,
+                  () => setState(_finishEdit),
+                ),
+                (null, final quoted?) => _composerContext(
+                  'Replying to ${widget.c.authorName(quoted.authorId)}',
+                  _demoMessagePreview(quoted),
+                  () => setState(() => _replyTo = null),
+                ),
+                _ => const SizedBox.shrink(),
+              },
+            ),
+            if (_photo case final photo?)
+              Row(
+                children: [
+                  ChatPhoto(data: photo, preview: true),
+                  IconButton(
+                    tooltip: 'Remove attachment',
+                    onPressed: _busy
+                        ? null
+                        : () => setState(() => _photo = null),
+                    icon: const Icon(CupertinoIcons.xmark_circle),
+                  ),
+                ],
+              ),
+            ChatInputBar(
+              controller: _text,
+              focus: _composerFocus,
+              onKeyEvent: _enter,
+              onSend: _send,
+              maxLength: 2000,
+              editing: _editing != null,
+              sending: _busy,
+              hasPhoto: _photo != null,
+              onAttach: _pickPhoto,
+              onChanged: _draftChanged,
+            ),
+          ],
         ),
-      ],
-    ),
+      ),
+    ],
   );
+
+  Widget _composerContext(String name, String text, VoidCallback close) =>
+      chatComposerContext(
+        title: name,
+        text: text,
+        editing: _editing != null,
+        onClose: _busy ? null : close,
+      );
+
+  Future<void> _pickPhoto() async {
+    try {
+      final photo = await choosePhoto();
+      if (mounted && photo != null && _editing == null) {
+        setState(() => _photo = photo);
+      }
+    } catch (error) {
+      if (mounted) {
+        showAppError(
+          context,
+          error is ArgumentError ? error.message : 'Could not open this photo.',
+        );
+      }
+    }
+  }
 }
+
+String _demoMessagePreview(ChatMessage message) => message.unsent
+    ? 'Message unsent'
+    : message.text.isNotEmpty
+    ? message.text
+    : 'Photo';
+
+bool _joined(ChatMessage? a, ChatMessage? b) =>
+    a != null &&
+    b != null &&
+    !a.unsent &&
+    !b.unsent &&
+    a.authorId == b.authorId &&
+    b.at.difference(a.at).inMinutes < 3;

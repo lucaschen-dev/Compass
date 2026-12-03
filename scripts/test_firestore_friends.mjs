@@ -680,7 +680,7 @@ test('messages become readable and writable only when the recipient accepts', as
   await assertFails(getDocs(history(teacherDb)));
 });
 
-test('accepted participants can send immutable text only as themselves', async () => {
+test('accepted participants send only as themselves and cannot silently rewrite messages', async () => {
   const aliceDb = as(alice);
   const teacherDb = as(teacher);
   await acceptInvitation(aliceDb, teacherDb);
@@ -704,6 +704,81 @@ test('accepted participants can send immutable text only as themselves', async (
   await assertFails(updateDoc(ref, { text: 'Different message' }));
   await assertFails(deleteDoc(ref));
   assert.equal((await getDocs(history(aliceDb))).size, 2);
+});
+
+test('accepted friends can reply and attach a bounded photo', async () => {
+  const aliceDb = as(alice);
+  const teacherDb = as(teacher);
+  await acceptInvitation(aliceDb, teacherDb);
+  const originalId = 'alice:aaaaaaaaaaaaaaaaaaaa';
+  const replyId = 'teacher:bbbbbbbbbbbbbbbbbbbb';
+  await setDoc(doc(messages(aliceDb), originalId), textMessage(alice));
+  const reply = doc(messages(teacherDb), replyId);
+  const bytes = Bytes.fromUint8Array(new Uint8Array([137, 80, 78, 71]));
+  await assertFails(setDoc(reply, { ...textMessage(teacher), replyTo: replyId }));
+  await assertFails(setDoc(reply, {
+    ...textMessage(teacher), replyTo: 'alice:cccccccccccccccccccc',
+  }));
+  await assertFails(setDoc(reply, { ...textMessage(teacher), photo: 'external image' }));
+  await assertFails(setDoc(reply, {
+    ...textMessage(teacher),
+    photo: Bytes.fromUint8Array(new Uint8Array(262145)),
+  }));
+  await assertSucceeds(setDoc(reply, {
+    ...textMessage(teacher, ''), replyTo: originalId, photo: bytes,
+  }));
+  const received = (await getDoc(doc(messages(aliceDb), replyId))).data();
+  assert.equal(received.replyTo, originalId);
+  assert.equal(received.photo.toBase64(), bytes.toBase64());
+});
+
+test('recent sender edits preserve history and both friends own only their reaction', async () => {
+  const aliceDb = as(alice);
+  const teacherDb = as(teacher);
+  await acceptInvitation(aliceDb, teacherDb);
+  const id = 'alice:aaaaaaaaaaaaaaaaaaaa';
+  const ref = doc(messages(aliceDb), id);
+  const peerRef = doc(messages(teacherDb), id);
+  await setDoc(ref, {
+    ...textMessage(alice, 'At noon'),
+    photo: Bytes.fromUint8Array(new Uint8Array([137, 80, 78, 71])),
+  });
+  await assertSucceeds(updateDoc(peerRef, { reactions: { teacher: '👍' } }));
+  await assertFails(updateDoc(ref, { reactions: { alice: '❤️' } }));
+  await assertSucceeds(updateDoc(ref, { reactions: { alice: '❤️', teacher: '👍' } }));
+  await assertFails(updateDoc(peerRef, { reactions: { alice: '❓', teacher: '👍' } }));
+
+  const edit = { text: 'At one', editHistory: ['At noon'], editedAt: serverTimestamp() };
+  await assertFails(updateDoc(peerRef, edit));
+  await assertFails(updateDoc(ref, { ...edit, editHistory: ['Wrong'] }));
+  await assertSucceeds(updateDoc(ref, edit));
+  const undo = {
+    text: '', unsentAt: serverTimestamp(), photo: deleteField(),
+    editHistory: deleteField(), editedAt: deleteField(), reactions: deleteField(),
+  };
+  await assertFails(updateDoc(peerRef, undo));
+  await assertSucceeds(updateDoc(ref, undo));
+  const saved = (await getDoc(peerRef)).data();
+  assert.equal(saved.text, '');
+  assert.ok(saved.unsentAt);
+  for (const field of ['photo', 'editHistory', 'editedAt', 'reactions']) {
+    assert.equal(saved[field], undefined);
+  }
+  await assertFails(updateDoc(peerRef, { reactions: { teacher: '👍' } }));
+  await assertFails(setDoc(doc(messages(teacherDb), 'teacher:bbbbbbbbbbbbbbbbbbbb'), {
+    ...textMessage(teacher), replyTo: id,
+  }));
+
+  const expiredId = 'alice:cccccccccccccccccccc';
+  await environment.withSecurityRulesDisabled((admin) =>
+    setDoc(doc(messages(admin.firestore()), expiredId), {
+      ...textMessage(alice, 'At noon'),
+      createdAt: new Date(Date.now() - 16 * 60 * 1000),
+    }),
+  );
+  const expired = doc(messages(aliceDb), expiredId);
+  await assertFails(updateDoc(expired, edit));
+  await assertFails(updateDoc(expired, undo));
 });
 
 test('transaction retries reuse one message and cursor paging preserves equal timestamps', async () => {

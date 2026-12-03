@@ -1,10 +1,14 @@
 import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/services.dart'
+    show LogicalKeyboardKey, SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_ui.dart';
+import 'chat_components.dart'
+    show chatSplitWidth, macChatAccent, usesMacChatLauncher;
 import 'activity_pages.dart';
 import 'compass_backdrop.dart';
 import 'community_feed.dart';
@@ -13,6 +17,7 @@ import 'community_profile.dart';
 import 'culture_page.dart';
 import 'demo_chat_page.dart';
 import 'live_calendar_service.dart';
+import 'mac_window_layout.dart';
 import 'recommendations.dart';
 import 'school_calendar_data.dart';
 import 'school_demo.dart';
@@ -90,6 +95,8 @@ class PreviewShell extends StatefulWidget {
 class _PreviewShellState extends State<PreviewShell>
     with SingleTickerProviderStateMixin {
   _Destination _selected = _Destination.home;
+  String? _macConversation;
+  bool _macChatOpen = false;
   late final _arrival = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 1900),
@@ -146,14 +153,13 @@ class _PreviewShellState extends State<PreviewShell>
         schoolName: shortSchoolName(widget.school),
         repository: remote.friends,
         moderation: remote.moderation,
-        onOpenChat: (context, uid, name) =>
-            openSchoolConversation(
-              context,
-              chat: remote.chat,
-              peerId: uid,
-              peerName: name,
-              moderation: remote.moderation,
-            ),
+        onOpenChat: (context, uid, name) => openSchoolConversation(
+          context,
+          chat: remote.chat,
+          peerId: uid,
+          peerName: name,
+          moderation: remote.moderation,
+        ),
       );
     }
     return openSchoolFriendDirectory(
@@ -184,13 +190,100 @@ class _PreviewShellState extends State<PreviewShell>
       ),
     ),
   );
+
+  Widget _chatPage(
+    BuildContext context,
+    CompassRemote? remote, {
+    Widget? navigation,
+    VoidCallback? onClose,
+  }) {
+    void rememberConversation(String id) => _macConversation = id;
+    return remote == null
+        ? DemoChatPage(
+            community: widget.community,
+            school: widget.school,
+            friendIds: widget.friendIds,
+            onAddFriend: widget.onAddFriend,
+            navigation: navigation,
+            onClose: onClose,
+            initialConversation: onClose == null ? null : _macConversation,
+            onSelectConversation: onClose == null ? null : rememberConversation,
+          )
+        : SchoolChatPage(
+            friends: remote.friends,
+            chat: remote.chat,
+            moderation: remote.moderation,
+            localPreferences: widget.localPreferences,
+            onAddFriend: () => _openFriends(context),
+            navigation: navigation,
+            onClose: onClose,
+            initialConversation: onClose == null ? null : _macConversation,
+            onSelectConversation: onClose == null ? null : rememberConversation,
+          );
+  }
+
+  Future<void> _openMacChat() async {
+    if (_macChatOpen) return;
+    _macChatOpen = true;
+    final remote = CompassScope.maybeOf(context);
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final navigator = Navigator.of(context);
+    final route = PageRouteBuilder<void>(
+      transitionDuration: reducedMotion
+          ? Duration.zero
+          : const Duration(milliseconds: 220),
+      reverseTransitionDuration: reducedMotion
+          ? Duration.zero
+          : const Duration(milliseconds: 170),
+      pageBuilder: (context, _, _) {
+        void close() => Navigator.of(context).pop();
+        return CallbackShortcuts(
+          bindings: {const SingleActivator(LogicalKeyboardKey.escape): close},
+          child: FocusScope(
+            autofocus: true,
+            child: Scaffold(
+              body: SafeArea(
+                top: false,
+                child: _chatPage(context, remote, onClose: close),
+              ),
+            ),
+          ),
+        );
+      },
+      transitionsBuilder: (context, animation, _, child) {
+        final progress = animation.drive(
+          CurveTween(curve: Curves.easeOutCubic),
+        );
+        return FadeTransition(
+          opacity: progress,
+          child: SlideTransition(
+            position: progress.drive(
+              Tween(begin: const Offset(0, .02), end: Offset.zero),
+            ),
+            child: child,
+          ),
+        );
+      },
+    );
+    try {
+      await setMacChatToolbar(enabled: true, dark: dark);
+      if (!mounted) return;
+      await navigator.push(route);
+      await route.completed;
+    } finally {
+      await setMacChatToolbar(enabled: false);
+      _macChatOpen = false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.community,
     builder: (context, _) {
       final colors = Theme.of(context).colorScheme;
       final remote = CompassScope.maybeOf(context);
-      final page = switch (_selected) {
+      Widget page(Widget? chatNavigation) => switch (_selected) {
         _Destination.home => CommunityFeed(
           community: widget.community,
           preferences: widget.preferences,
@@ -227,19 +320,11 @@ class _PreviewShellState extends State<PreviewShell>
           readIds: widget.cultureReadIds,
           onToggleRead: widget.onToggleCultureRead,
         ),
-        _Destination.chat => remote == null
-            ? DemoChatPage(
-                community: widget.community,
-                school: widget.school,
-                friendIds: widget.friendIds,
-                onAddFriend: widget.onAddFriend,
-              )
-            : SchoolChatPage(
-                friends: remote.friends,
-                chat: remote.chat,
-                moderation: remote.moderation,
-                onAddFriend: () => _openFriends(context),
-              ),
+        _Destination.chat => _chatPage(
+          context,
+          remote,
+          navigation: chatNavigation,
+        ),
         _Destination.courses => DemoAcademicsPage(
           school: widget.school,
           ucInterest: widget.ucInterest,
@@ -269,11 +354,24 @@ class _PreviewShellState extends State<PreviewShell>
       };
       return LayoutBuilder(
         builder: (context, size) {
-          final wide = size.maxWidth >= 820;
+          final chatWithSidebar =
+              _selected == _Destination.chat && size.maxWidth >= chatSplitWidth;
+          final wide = size.maxWidth >= 820 && !chatWithSidebar;
+          final tabs = _CampusTabs(
+            selected: _selected,
+            onSelected: _select,
+            compact: chatWithSidebar,
+            showChat: !usesMacChatLauncher,
+          );
+          final content = page(chatWithSidebar ? tabs : null);
           final scaffold = Scaffold(
             backgroundColor: Colors.transparent,
             appBar: AppBar(
               backgroundColor: Colors.transparent,
+              systemOverlayStyle:
+                  Theme.of(context).brightness == Brightness.dark
+                  ? SystemUiOverlayStyle.light
+                  : SystemUiOverlayStyle.dark,
               leadingWidth: 64,
               leading: IconButton(
                 tooltip: 'Personal center',
@@ -298,45 +396,30 @@ class _PreviewShellState extends State<PreviewShell>
                           selected: _selected,
                           width: size.maxWidth >= 1200 ? 176 : 160,
                           onSelected: _select,
+                          showChat: !usesMacChatLauncher,
                         ),
                         VerticalDivider(width: 1, color: colors.outlineVariant),
-                        Expanded(child: page),
+                        Expanded(child: content),
                       ],
                     )
-                  : page,
+                  : content,
             ),
-            bottomNavigationBar: wide
-                ? null
-                : CupertinoTheme(
-                    data: CupertinoThemeData(
-                      brightness: Theme.of(context).brightness,
-                      textTheme: const CupertinoTextThemeData(
-                        tabLabelTextStyle: TextStyle(
-                          fontFamily: 'Inter',
-                          fontSize: 12,
-                          fontWeight: FontWeight.w300,
-                        ),
-                      ),
+            bottomNavigationBar: wide || chatWithSidebar ? null : tabs,
+            floatingActionButton: usesMacChatLauncher
+                ? FloatingActionButton(
+                    heroTag: null,
+                    tooltip: 'Open chat',
+                    onPressed: _openMacChat,
+                    foregroundColor: Colors.white,
+                    backgroundColor: macChatAccent,
+                    elevation: 3,
+                    shape: const CircleBorder(),
+                    child: const Icon(
+                      CupertinoIcons.chat_bubble_fill,
+                      size: 24,
                     ),
-                    child: CupertinoTabBar(
-                      currentIndex: _selected.index,
-                      onTap: (i) => _select(_Destination.values[i]),
-                      activeColor: colors.primary,
-                      inactiveColor: colors.onSurfaceVariant,
-                      backgroundColor: colors.surface,
-                      border: Border(
-                        top: BorderSide(color: colors.outlineVariant),
-                      ),
-                      height: 60,
-                      items: [
-                        for (final d in _Destination.values)
-                          BottomNavigationBarItem(
-                            icon: Icon(d.icon, size: 23),
-                            label: d.label,
-                          ),
-                      ],
-                    ),
-                  ),
+                  )
+                : null,
           );
           return AnimatedBuilder(
             animation: _arrival,
@@ -393,6 +476,58 @@ class _PreviewShellState extends State<PreviewShell>
       );
     },
   );
+}
+
+class _CampusTabs extends StatelessWidget {
+  const _CampusTabs({
+    required this.selected,
+    required this.onSelected,
+    required this.compact,
+    required this.showChat,
+  });
+
+  final _Destination selected;
+  final ValueChanged<_Destination> onSelected;
+  final bool compact;
+  final bool showChat;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final destinations = [
+      for (final destination in _Destination.values)
+        if (showChat || destination != _Destination.chat) destination,
+    ];
+    return CupertinoTheme(
+      data: CupertinoThemeData(
+        brightness: theme.brightness,
+        textTheme: CupertinoTextThemeData(
+          tabLabelTextStyle: TextStyle(
+            fontFamily: 'Inter',
+            fontSize: compact ? 11 : 12,
+            fontWeight: FontWeight.w400,
+          ),
+        ),
+      ),
+      child: CupertinoTabBar(
+        currentIndex: destinations.indexOf(selected),
+        onTap: (index) => onSelected(destinations[index]),
+        activeColor: colors.primary,
+        inactiveColor: colors.onSurfaceVariant,
+        backgroundColor: compact ? colors.surfaceContainerLow : colors.surface,
+        border: Border(top: BorderSide(color: colors.outlineVariant)),
+        height: compact ? 52 : 54,
+        items: [
+          for (final destination in destinations)
+            BottomNavigationBarItem(
+              icon: Icon(destination.icon, size: compact ? 19 : 23),
+              label: destination.label,
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 class _FirstWeek extends StatelessWidget {
@@ -466,70 +601,82 @@ class _DesktopNavigation extends StatelessWidget {
     required this.selected,
     required this.width,
     required this.onSelected,
+    required this.showChat,
   });
   final _Destination selected;
   final double width;
   final ValueChanged<_Destination> onSelected;
+  final bool showChat;
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     return SizedBox(
       key: const ValueKey('desktop-navigation'),
       width: width,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-        child: Column(
-          children: [
-            for (final destination in _Destination.values)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Semantics(
-                  selected: destination == selected,
-                  child: Material(
-                    color: destination == selected
-                        ? colors.primaryContainer
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(12),
-                    child: InkWell(
-                      onTap: () => onSelected(destination),
-                      borderRadius: BorderRadius.circular(12),
-                      child: SizedBox(
-                        height: 52,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: Row(
-                            children: [
-                              Icon(
-                                destination.icon,
-                                size: 22,
-                                color: destination == selected
-                                    ? colors.primary
-                                    : colors.onSurfaceVariant,
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Text(
-                                  destination.label,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.bodyMedium!
-                                      .copyWith(
-                                        color: destination == selected
-                                            ? colors.primary
-                                            : colors.onSurfaceVariant,
-                                      ),
+      child: ColoredBox(
+        color: colors.surfaceContainerLow.withValues(alpha: .75),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 14, 10, 0),
+          child: Column(
+            children: [
+              for (final destination in _Destination.values.where(
+                (destination) => showChat || destination != _Destination.chat,
+              ))
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Semantics(
+                    selected: destination == selected,
+                    button: true,
+                    child: Material(
+                      color: destination == selected
+                          ? colors.onSurface.withValues(alpha: .085)
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(9),
+                      child: InkWell(
+                        onTap: () => onSelected(destination),
+                        borderRadius: BorderRadius.circular(9),
+                        child: SizedBox(
+                          height: 41,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  destination.icon,
+                                  size: 19,
+                                  color: destination == selected
+                                      ? colors.primary
+                                      : colors.onSurfaceVariant,
                                 ),
-                              ),
-                            ],
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Text(
+                                    destination.label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.bodyMedium!.copyWith(
+                                      color: colors.onSurface,
+                                      fontVariations: [
+                                        FontVariation(
+                                          'wght',
+                                          destination == selected ? 530 : 400,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );

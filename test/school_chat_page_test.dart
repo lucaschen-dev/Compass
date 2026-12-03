@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:compass_flutter/src/chat_components.dart';
+import 'package:compass_flutter/src/chat_reply_gesture.dart';
 import 'package:compass_flutter/src/data/friend_repository.dart';
 import 'package:compass_flutter/src/data/school_chat_repository.dart';
 import 'package:compass_flutter/src/preview_theme.dart';
@@ -52,7 +54,12 @@ void main() {
   }
 
   Future<void> openConversation(WidgetTester tester) async {
-    await tester.tap(find.text('Jordan Lee'));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(ChatThreadRow),
+        matching: find.text('Jordan Lee'),
+      ),
+    );
     await tester.pumpAndSettle();
   }
 
@@ -160,6 +167,70 @@ void main() {
       expect(draft.text, isEmpty);
     },
   );
+
+  for (final (size, theme) in [
+    (const Size(390, 844), Brightness.light),
+    (const Size(1280, 720), Brightness.dark),
+  ]) {
+    testWidgets(
+      'replies, reactions, edits and undo work at width ${size.width}',
+      (tester) async {
+        final chat = _ChatFixture()
+          ..messages.add(
+            SchoolChatMessage(
+              id: 'invite',
+              senderId: 'jordan',
+              text: 'Meet at the library?',
+              createdAt: DateTime.now(),
+            ),
+          );
+        await showChat(
+          tester,
+          const _FriendsFixture([accepted]),
+          chat,
+          size: size,
+          brightness: theme,
+        );
+        await openConversation(tester);
+        final input = find.widgetWithText(TextField, 'Message');
+        Finder bubble(String message) => find.descendant(
+          of: find.byType(SwipeReply),
+          matching: find.text(message),
+        );
+        Future<void> action(String message, Finder option) async {
+          await tester.longPress(bubble(message).first);
+          await tester.pumpAndSettle();
+          await tester.tap(option);
+          await tester.pumpAndSettle();
+        }
+
+        await action('Meet at the library?', find.byTooltip('Thumbs up'));
+        expect(chat.messages.first.reactions, {'me': '👍'});
+        await action('Meet at the library?', find.text('Reply'));
+        expect(find.text('Replying to Jordan Lee'), findsOneWidget);
+        await tester.enterText(input, 'At noon');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(chat.messages.last.replyTo, 'invite');
+
+        await action('At noon', find.text('Edit'));
+        await tester.enterText(input, 'At one');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(chat.messages.last.text, 'At one');
+        await tester.tap(find.text('Edited'));
+        await tester.pumpAndSettle();
+        expect(find.text('Edit history'), findsOneWidget);
+        expect(find.text('At noon'), findsOneWidget);
+        await tester.tapAt(const Offset(5, 5));
+        await tester.pumpAndSettle();
+        await action('At one', find.text('Undo Send'));
+        expect(chat.messages.last.unsent, isTrue);
+        expect(bubble('Message unsent'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 }
 
 class _FriendsFixture implements FriendRepository {
@@ -199,6 +270,12 @@ class _ChatFixture implements SchoolChatRepository {
   }
 
   @override
+  Stream<SchoolChatMessage?> watchLatestMessage(String friendUid) async* {
+    yield messages.lastOrNull;
+    yield* _events.stream.map((messages) => messages.lastOrNull);
+  }
+
+  @override
   Future<List<SchoolChatMessage>> loadOlderMessages(
     String friendUid,
     SchoolChatMessage before,
@@ -209,6 +286,8 @@ class _ChatFixture implements SchoolChatRepository {
     String friendUid, {
     required String messageId,
     required String text,
+    String? replyTo,
+    String? photo,
   }) async {
     attempts.add((id: messageId, peerId: friendUid, text: text));
     if (failNextSend) {
@@ -220,10 +299,83 @@ class _ChatFixture implements SchoolChatRepository {
         id: messageId,
         senderId: uid,
         text: text,
-        createdAt: DateTime.utc(2026, 11, 22),
+        createdAt: DateTime.now(),
+        replyTo: replyTo,
+        photo: photo,
       ),
     );
     _events.add(List.of(messages));
+  }
+
+  @override
+  Future<SchoolChatMessage?> getMessage(
+    String friendUid,
+    String messageId,
+  ) async => messages.where((message) => message.id == messageId).firstOrNull;
+
+  void _change(
+    String messageId,
+    SchoolChatMessage Function(SchoolChatMessage) update,
+  ) {
+    final index = messages.indexWhere((message) => message.id == messageId);
+    messages[index] = update(messages[index]);
+    _events.add(List.of(messages));
+  }
+
+  @override
+  Future<void> editMessage(
+    String friendUid,
+    String messageId,
+    String text,
+  ) async {
+    _change(
+      messageId,
+      (message) => SchoolChatMessage(
+        id: message.id,
+        senderId: message.senderId,
+        text: text,
+        createdAt: message.createdAt,
+        replyTo: message.replyTo,
+        photo: message.photo,
+        reactions: message.reactions,
+        editHistory: [...message.editHistory, message.text],
+      ),
+    );
+  }
+
+  @override
+  Future<void> unsendMessage(String friendUid, String messageId) async {
+    _change(
+      messageId,
+      (message) => SchoolChatMessage(
+        id: message.id,
+        senderId: message.senderId,
+        text: '',
+        createdAt: message.createdAt,
+        unsent: true,
+      ),
+    );
+  }
+
+  @override
+  Future<void> setReaction(
+    String friendUid,
+    String messageId,
+    String? reaction,
+  ) async {
+    _change(
+      messageId,
+      (message) => SchoolChatMessage(
+        id: message.id,
+        senderId: message.senderId,
+        text: message.text,
+        createdAt: message.createdAt,
+        replyTo: message.replyTo,
+        photo: message.photo,
+        editHistory: message.editHistory,
+        reactions: {uid: ?reaction},
+      ),
+    );
   }
 
   Future<void> close() => _events.close();

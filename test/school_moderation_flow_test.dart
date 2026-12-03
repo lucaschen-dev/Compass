@@ -157,7 +157,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(TextField), findsOneWidget);
 
-    await tester.tap(find.byTooltip('Message actions'));
+    await tester.longPress(find.text('Incoming message'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Report message'));
     await tester.pumpAndSettle();
@@ -312,5 +312,10 @@ class _ChatFixture implements SchoolChatRepository {
     String friendUid, {
     required String messageId,
     required String text,
+    String? replyTo,
+    String? photo,
   }) async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

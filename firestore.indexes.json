@@ -2,6 +2,16 @@
   "indexes": [],
   "fieldOverrides": [
     {
+      "collectionGroup": "messages",
+      "fieldPath": "photo",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "messages",
+      "fieldPath": "editHistory",
+      "indexes": []
+    },
+    {
       "collectionGroup": "catalogueChunks",
       "fieldPath": "bytes",
       "indexes": []

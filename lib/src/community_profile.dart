@@ -1,3 +1,5 @@
+import 'package:flutter/cupertino.dart'
+    show CupertinoIcons, CupertinoSlidingSegmentedControl;
 import 'package:material_ui/material_ui.dart';
 
 import 'account_deletion_ui.dart';
@@ -68,6 +70,7 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.c,
     builder: (context, _) {
+      final colors = Theme.of(context).colorScheme;
       final p = widget.c.profile;
       final posts = widget.c.visiblePosts.where(
         (p) =>
@@ -89,7 +92,7 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
                     child: IconButton.filledTonal(
                       tooltip: 'Change profile photo',
                       onPressed: _photo,
-                      icon: const Icon(Icons.edit_outlined, size: 18),
+                      icon: const Icon(CupertinoIcons.camera, size: 18),
                     ),
                   ),
                 ],
@@ -127,43 +130,30 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
               ),
             ),
             const SizedBox(height: 28),
-            Row(
-              children: [
-                for (var i = 0; i < 3; i++)
-                  Expanded(
-                    child: InkWell(
-                      onTap: () => setState(() => _tab = i),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        decoration: BoxDecoration(
-                          border: Border(
-                            bottom: BorderSide(
-                              color: _tab == i
-                                  ? Theme.of(context).colorScheme.primary
-                                  : Theme.of(context)
-                                        .colorScheme
-                                        .outlineVariant,
-                              width: _tab == i ? 2 : 1,
-                            ),
-                          ),
-                        ),
-                        child: Text(
-                          ['Posts', 'Saved', 'About'][i],
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w300,
-                            color: _tab == i
-                                ? Theme.of(context).colorScheme.primary
-                                : Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant,
-                          ),
-                        ),
+            Center(
+              child: CupertinoSlidingSegmentedControl<int>(
+                groupValue: _tab,
+                backgroundColor: colors.surfaceContainerLow,
+                thumbColor: colors.surface,
+                padding: const EdgeInsets.all(3),
+                children: {
+                  for (final (index, label) in [
+                    'Posts',
+                    'Saved',
+                    'About',
+                  ].indexed)
+                    index: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 6,
                       ),
+                      child: Text(label),
                     ),
-                  ),
-              ],
+                },
+                onValueChanged: (index) {
+                  if (index != null) setState(() => _tab = index);
+                },
+              ),
             ),
             const SizedBox(height: 12),
             if (_tab == 2) ...[
@@ -200,16 +190,16 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
             if (widget.onOpenFriends != null)
               ListTile(
                 contentPadding: const EdgeInsets.symmetric(vertical: 12),
-                leading: const Icon(Icons.people_outline),
+                leading: const Icon(CupertinoIcons.person_2),
                 title: const Text('Friends and requests'),
-                trailing: const Icon(Icons.chevron_right),
+                trailing: const Icon(CupertinoIcons.chevron_right, size: 15),
                 onTap: widget.onOpenFriends,
               ),
             ListTile(
               contentPadding: const EdgeInsets.symmetric(vertical: 12),
-              leading: const Icon(Icons.settings_outlined),
+              leading: const Icon(CupertinoIcons.gear),
               title: const Text('Settings'),
-              trailing: const Icon(Icons.chevron_right),
+              trailing: const Icon(CupertinoIcons.chevron_right, size: 15),
               onTap: () => Navigator.push(
                 context,
                 MaterialPageRoute<void>(

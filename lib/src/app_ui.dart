@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 
 import 'compass_backdrop.dart';
@@ -127,10 +128,12 @@ class StudentAvatar extends StatelessWidget {
     required this.name,
     this.photo,
     this.radius = 22,
+    this.backgroundColor,
   });
   final String name;
   final String? photo;
   final double radius;
+  final Color? backgroundColor;
   @override
   Widget build(BuildContext context) {
     Uint8List? data;
@@ -146,7 +149,8 @@ class StudentAvatar extends StatelessWidget {
         .toUpperCase();
     return CircleAvatar(
       radius: radius,
-      backgroundColor: Theme.of(context).colorScheme.surfaceContainerHigh,
+      backgroundColor:
+          backgroundColor ?? Theme.of(context).colorScheme.surfaceContainerHigh,
       foregroundColor: Theme.of(context).colorScheme.onSurface,
       foregroundImage: data == null ? null : MemoryImage(data),
       child: Text(
@@ -183,6 +187,30 @@ class ContentColumn extends StatelessWidget {
             children: children,
           ),
         ),
+      ),
+    ),
+  );
+}
+
+InputDecoration compassSearchDecoration(BuildContext context, String hint) {
+  final colors = Theme.of(context).colorScheme;
+  final border = OutlineInputBorder(
+    borderRadius: BorderRadius.circular(12),
+    borderSide: BorderSide.none,
+  );
+  return InputDecoration(
+    hintText: hint,
+    prefixIcon: const Icon(CupertinoIcons.search, size: 18),
+    prefixIconConstraints: const BoxConstraints(minWidth: 40),
+    prefixIconColor: colors.onSurfaceVariant,
+    filled: true,
+    fillColor: colors.onSurface.withValues(alpha: .055),
+    isDense: true,
+    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+    border: border,
+    focusedBorder: border.copyWith(
+      borderSide: BorderSide(
+        color: colors.onSurfaceVariant.withValues(alpha: .45),
       ),
     ),
   );
@@ -240,7 +268,11 @@ Future<bool> confirmAction(
     ) ??
     false;
 
-Future<String?> choosePhoto({bool avatar = false}) async {
+Future<String?> choosePhoto({
+  bool avatar = false,
+  int? maxBytes,
+  int? width,
+}) async {
   final file = await openFile(
     acceptedTypeGroups: const [
       XTypeGroup(
@@ -257,14 +289,15 @@ Future<String?> choosePhoto({bool avatar = false}) async {
   }
   final codec = await ui.instantiateImageCodec(
     await file.readAsBytes(),
-    targetWidth: avatar ? 320 : 960,
+    targetWidth: width ?? (avatar ? 320 : 960),
     allowUpscaling: false,
   );
   final frame = await codec.getNextFrame();
   final bytes = await frame.image.toByteData(format: ui.ImageByteFormat.png);
   frame.image.dispose();
   codec.dispose();
-  if (bytes == null || bytes.lengthInBytes > (avatar ? 700000 : 1400000)) {
+  if (bytes == null ||
+      bytes.lengthInBytes > (maxBytes ?? (avatar ? 700000 : 1400000))) {
     throw ArgumentError('Choose a smaller image.');
   }
   return base64Encode(bytes.buffer.asUint8List());

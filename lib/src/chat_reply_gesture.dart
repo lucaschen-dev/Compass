@@ -12,7 +12,7 @@ class SwipeReply extends StatefulWidget {
     required this.child,
   });
 
-  final VoidCallback onActions;
+  final VoidCallback? onActions;
   final VoidCallback? onReply;
   final Widget child;
 
@@ -25,8 +25,10 @@ class _SwipeReplyState extends State<SwipeReply>
   static const _threshold = 44.0;
   static const _maxDistance = 62.0;
   static const _replyAction = CustomSemanticsAction(label: 'Reply');
+  static const _menuAction = CustomSemanticsAction(label: 'Message actions');
 
   late final _slide = AnimationController.unbounded(vsync: this);
+  bool _showFocus = false;
 
   @override
   void dispose() {
@@ -67,8 +69,9 @@ class _SwipeReplyState extends State<SwipeReply>
     final colors = Theme.of(context).colorScheme;
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final onReply = widget.onReply;
-    return Semantics(
-      customSemanticsActions: onReply == null ? null : {_replyAction: onReply},
+    final onActions = widget.onActions;
+    final swipe = Semantics(
+      customSemanticsActions: {_replyAction: ?onReply, _menuAction: ?onActions},
       child: GestureDetector(
         onLongPress: widget.onActions,
         onSecondaryTap: widget.onActions,
@@ -131,6 +134,30 @@ class _SwipeReplyState extends State<SwipeReply>
             );
           },
         ),
+      ),
+    );
+    if (onActions == null) return swipe;
+    return FocusableActionDetector(
+      onShowFocusHighlight: (show) => setState(() => _showFocus = show),
+      shortcuts: const {
+        SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+        SingleActivator(LogicalKeyboardKey.contextMenu): ActivateIntent(),
+        SingleActivator(LogicalKeyboardKey.f10, shift: true): ActivateIntent(),
+      },
+      actions: {
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) {
+            onActions();
+            return null;
+          },
+        ),
+      },
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(12),
+          border: _showFocus ? Border.all(color: colors.primary) : null,
+        ),
+        child: swipe,
       ),
     );
   }

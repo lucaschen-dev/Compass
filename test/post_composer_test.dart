@@ -3,6 +3,7 @@ import 'package:compass_flutter/src/community_models.dart';
 import 'package:compass_flutter/src/local_accounts.dart';
 import 'package:compass_flutter/src/preview_theme.dart';
 import 'package:compass_flutter/src/school_demo.dart';
+import 'package:flutter/cupertino.dart' show CupertinoSwitch;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -38,6 +39,14 @@ void main() {
         ),
       );
       await tapVisible(tester, find.text('Compose'));
+      final anonymous = find.byType(CupertinoSwitch);
+      await tester.ensureVisible(anonymous);
+      await tester.tap(anonymous);
+      await tester.pumpAndSettle();
+      expect(tester.widget<CupertinoSwitch>(anonymous).value, isTrue);
+      await tester.tap(anonymous);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.widgetWithText(TextField, 'Title'));
       await tester.enterText(
         find.widgetWithText(TextField, 'Title'),
         'Badminton after class',

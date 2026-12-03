@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import 'chat_message_rules.dart';
 import 'data/school_moderation.dart';
 import 'local_accounts.dart';
 import 'school_demo.dart';
@@ -200,20 +201,27 @@ class ChatMessage {
     this.unsent = false,
     this.edited = false,
     this.reaction,
+    this.editHistory = const [],
   });
   final String id, authorId, text;
   final DateTime at;
   final String? replyTo, photo, reaction;
   final bool unsent, edited;
-  bool canUnsend(DateTime now) =>
+  final List<String> editHistory;
+  bool canEdit(DateTime now) =>
       authorId == 'me' &&
       !unsent &&
-      now.difference(at) <= const Duration(minutes: 2);
+      text.isNotEmpty &&
+      editHistory.length < chatEditLimit &&
+      withinChatWindow(at, now, chatEditWindow);
+  bool canUnsend(DateTime now) =>
+      authorId == 'me' && !unsent && withinChatWindow(at, now, chatUndoWindow);
   ChatMessage copyWith({
     String? text,
     bool? unsent,
     bool? edited,
     String? reaction,
+    List<String>? editHistory,
   }) => ChatMessage(
     id: id,
     authorId: authorId,
@@ -222,8 +230,11 @@ class ChatMessage {
     replyTo: (unsent ?? this.unsent) ? null : replyTo,
     photo: (unsent ?? this.unsent) ? null : photo,
     unsent: unsent ?? this.unsent,
-    edited: edited ?? this.edited,
+    edited: (unsent ?? this.unsent) ? false : (edited ?? this.edited),
     reaction: reaction ?? this.reaction,
+    editHistory: (unsent ?? this.unsent)
+        ? []
+        : (editHistory ?? this.editHistory),
   );
   Map<String, Object?> toJson() => {
     'id': id,
@@ -235,6 +246,7 @@ class ChatMessage {
     'unsent': unsent,
     'edited': edited,
     'reaction': reaction,
+    if (editHistory.isNotEmpty) 'editHistory': editHistory,
   };
   factory ChatMessage.fromJson(Map<String, dynamic> j) => ChatMessage(
     id: j['id'] as String,
@@ -246,6 +258,7 @@ class ChatMessage {
     unsent: j['unsent'] == true,
     edited: j['edited'] == true,
     reaction: j['reaction'] as String?,
+    editHistory: List<String>.from(j['editHistory'] as List? ?? []),
   );
 }
 

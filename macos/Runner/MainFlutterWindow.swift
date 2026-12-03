@@ -3,6 +3,8 @@ import FlutterMacOS
 
 class MainFlutterWindow: NSWindow, NSWindowDelegate {
   private var enteringOrUsingFullScreen = false
+  private var appearanceBeforeChat: NSAppearance?
+  private lazy var chatToolbar = NSToolbar(identifier: "CompassChat")
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -14,11 +16,27 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
     titlebarSeparatorStyle = .none
     self.setFrame(windowFrame, display: true)
 
+    let messenger = flutterViewController.engine.binaryMessenger
     let titleBarMetrics = FlutterEventChannel(
       name: "compass/macos_title_bar_inset",
-      binaryMessenger: flutterViewController.engine.binaryMessenger
+      binaryMessenger: messenger
     )
     titleBarMetrics.setStreamHandler(TitleBarMetrics(window: self))
+
+    let windowChrome = FlutterMethodChannel(
+      name: "compass/macos_window_chrome",
+      binaryMessenger: messenger
+    )
+    windowChrome.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "setChatToolbar",
+            let arguments = call.arguments as? [String: Bool],
+            let enabled = arguments["enabled"] else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      self?.setChatToolbar(enabled, dark: arguments["dark"] == true)
+      result(nil)
+    }
 
     RegisterGeneratedPlugins(registry: flutterViewController)
 
@@ -32,6 +50,22 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
       object: NSApp
     )
     updateWindowedSizeLimits()
+  }
+
+  private func setChatToolbar(_ enabled: Bool, dark: Bool) {
+    if enabled {
+      if toolbar !== chatToolbar {
+        appearanceBeforeChat = appearance
+      }
+      appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+      toolbarStyle = .unifiedCompact
+      toolbar = chatToolbar
+    } else if toolbar === chatToolbar {
+      toolbar = nil
+      toolbarStyle = .automatic
+      appearance = appearanceBeforeChat
+      appearanceBeforeChat = nil
+    }
   }
 
   @objc private func displayChanged(_ notification: Notification) {

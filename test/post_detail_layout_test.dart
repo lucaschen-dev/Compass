@@ -74,6 +74,19 @@ void main() {
       expect(field.left, photoRect.left);
       expect(field.right, photoRect.right);
       expect(tester.getRect(find.byType(FilledButton)).right, photoRect.right);
+      for (final label in ['Comments', 'Like post']) {
+        final action = find.descendant(
+          of: find.byTooltip(label),
+          matching: find.byType(TextButton),
+        );
+        final button = tester.widget<TextButton>(action);
+        final content = find.descendant(of: action, matching: find.byType(Row));
+        expect(tester.getCenter(action).dx, tester.getCenter(content).dx);
+        expect(
+          button.style?.shape?.resolve({WidgetState.hovered}),
+          isA<StadiumBorder>(),
+        );
+      }
       expect(tester.takeException(), isNull);
     });
   }

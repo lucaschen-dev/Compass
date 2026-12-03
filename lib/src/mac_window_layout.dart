@@ -8,6 +8,19 @@ final _titleBarInset = const EventChannel('compass/macos_title_bar_inset')
     .map((value) => (value as num).toDouble())
     .distinct();
 
+Future<void> setMacChatToolbar({
+  required bool enabled,
+  bool dark = false,
+}) async {
+  try {
+    await const MethodChannel(
+      'compass/macos_window_chrome',
+    ).invokeMethod<void>('setChatToolbar', {'enabled': enabled, 'dark': dark});
+  } on MissingPluginException {
+    // Flutter test hosts do not include the AppKit window.
+  }
+}
+
 Widget macWindowLayout(BuildContext context, Widget? child) {
   final media = MediaQuery.of(context);
   return StreamBuilder<double>(
