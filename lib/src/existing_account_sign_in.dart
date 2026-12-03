@@ -13,6 +13,7 @@ Future<bool> openExistingAccountSignIn(
   Future<void> Function()? onResendVerification,
   Widget? pendingAccountActions,
   String? emailToVerify,
+  String? title,
   EmailVerificationRequired? pendingVerification,
 }) async =>
     await Navigator.of(context).push<bool>(
@@ -26,6 +27,7 @@ Future<bool> openExistingAccountSignIn(
           onResendVerification: onResendVerification,
           pendingAccountActions: pendingAccountActions,
           emailToVerify: emailToVerify,
+          title: title,
           pendingVerification: pendingVerification,
         ),
       ),
@@ -43,6 +45,7 @@ class ExistingAccountSignIn extends StatefulWidget {
     this.onResendVerification,
     this.pendingAccountActions,
     this.emailToVerify,
+    this.title,
     this.pendingVerification,
   });
 
@@ -54,6 +57,7 @@ class ExistingAccountSignIn extends StatefulWidget {
   final Future<void> Function()? onResendVerification;
   final Widget? pendingAccountActions;
   final String? emailToVerify;
+  final String? title;
   final EmailVerificationRequired? pendingVerification;
 
   @override
@@ -166,7 +170,9 @@ class _ExistingAccountSignInState extends State<ExistingAccountSignIn> {
       title: Text(
         widget.emailToVerify != null
             ? 'Verify your email'
-            : (_creating ? 'Create Compass account' : 'Sign in'),
+            : (_creating
+                  ? 'Create Compass account'
+                  : widget.title ?? 'Sign in'),
       ),
     ),
     body: SafeArea(

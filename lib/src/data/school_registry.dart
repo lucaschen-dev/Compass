@@ -489,8 +489,36 @@ class FirebaseSchoolRegistrationRepository
     final grant = await firestore
         .collection('platformAdmins')
         .doc(user.uid)
-        .get();
+        .get(const GetOptions(source: Source.server));
     return auth.currentUser?.uid == user.uid && grant.data()?['email'] == email;
+  }
+
+  Future<List<RegisteredSchool>> listAdminSchools() async {
+    final user = auth.currentUser;
+    final email = user?.email?.trim().toLowerCase();
+    if (user == null || email == null || !user.emailVerified) return [];
+    final provider = (await user.getIdTokenResult()).signInProvider;
+    if (!['password', 'google.com'].contains(provider)) return [];
+    final snapshot = await firestore
+        .collection('schoolRegistry')
+        .where('status', isEqualTo: 'approved')
+        .where('emailDomain', isEqualTo: email.split('@').last)
+        .get(const GetOptions(source: Source.server));
+    final schools = [
+      for (final doc in snapshot.docs)
+        ?RegisteredSchool._parse(doc.id, doc.data()),
+    ];
+    final settings = await Future.wait(
+      schools.map((school) => loadSchoolAdminSettings(school.id)),
+    );
+    if (auth.currentUser?.uid != user.uid) return [];
+    return [
+      for (final (index, school) in schools.indexed)
+        if (settings[index]?.adminEmails.contains(email) == true &&
+            (provider != 'google.com' ||
+                settings[index]?.allowGoogleSignIn == true))
+          school,
+    ]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
   }
 
   @override
@@ -679,7 +707,9 @@ class FirebaseSchoolRegistrationRepository
   @override
   Future<SchoolAdminSettings?> loadSchoolAdminSettings(String schoolId) async {
     try {
-      final admin = (await _schoolAdministration(schoolId).get()).data();
+      final admin = (await _schoolAdministration(
+        schoolId,
+      ).get(const GetOptions(source: Source.server))).data();
       if (admin == null) return null;
       final school = (await _school(schoolId).get()).data();
       return SchoolAdminSettings(

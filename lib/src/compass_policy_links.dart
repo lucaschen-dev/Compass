@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'app_ui.dart';
+import 'compass_support.dart';
 
 const compassPolicyBase =
     'https://github.com/lucaschen-dev/Compass/blob/main/docs';
@@ -30,7 +31,7 @@ class CompassPolicyLinks extends StatelessWidget {
         child: const Text('Privacy policy'),
       ),
       TextButton(
-        onPressed: () => openCompassPolicy(context, 'support'),
+        onPressed: () => showCompassSupport(context),
         child: const Text('Support'),
       ),
     ],

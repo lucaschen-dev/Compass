@@ -1,6 +1,8 @@
 # Compass Support
 
-For account access, privacy or safety issues, email [noreply@lucaschen.photography](mailto:noreply@lucaschen.photography). Include the school name, the type of device and a description of what happened. Keep passwords, private calendar links, student records and private messages out of support email.
+For account access, privacy or safety issues, open **Support** from the Compass welcome screen or profile settings. Enter a subject and message, then select **Send**. Compass makes the message available to the support team.
+
+If you cannot open Compass, email [noreply@lucaschen.photography](mailto:noreply@lucaschen.photography). Include the school name, the type of device and a description of what happened. Keep passwords, private calendar links, student records and private messages out of support requests.
 
 ## Report or block someone
 

@@ -33,7 +33,7 @@ void main() {
     expect(find.text('Alderline'), findsNothing);
     expect(find.text('Cedarbrook'), findsOneWidget);
     await tapVisible(tester, find.text('Cedarbrook'));
-    expect(find.text('Welcome back'), findsOneWidget);
+    expect(find.text('Welcome Back'), findsOneWidget);
     expect(find.text('@cedarbrook.example'), findsOneWidget);
     expect(find.text('Forgot password'), findsOneWidget);
     expect(find.text('First login'), findsOneWidget);

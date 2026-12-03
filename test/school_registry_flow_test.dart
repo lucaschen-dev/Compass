@@ -1,4 +1,6 @@
 import 'package:compass_flutter/main.dart';
+import 'package:compass_flutter/src/app_ui.dart'
+    show CompassWordmark, SchoolMark;
 import 'package:compass_flutter/src/data/school_registry.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' show Size, TextField;
@@ -37,6 +39,7 @@ void main() {
       expect(find.text('Sign in'), findsNothing);
       await tester.tap(find.text('Find Your School'));
       await tester.pumpAndSettle();
+      expect(find.text('Review applications'), findsNothing);
       expect(find.text('Harbor High School'), findsOneWidget);
       expect(find.text('Alderline'), findsNothing);
       expect(find.text('Cedarbrook'), findsNothing);
@@ -47,7 +50,15 @@ void main() {
       );
       await tester.tap(find.text('Harbor High School'));
       await tester.pumpAndSettle();
-      expect(find.text('Welcome back'), findsOneWidget);
+      final welcome = find.text('Welcome Back');
+      expect(welcome, findsOneWidget);
+      expect(find.byType(SchoolMark), findsNothing);
+      expect(find.text('×'), findsOneWidget);
+      final markRect = tester.getRect(find.byType(CompassWordmark));
+      final nameCenter = tester.getCenter(find.text('Harbor High School'));
+      expect(nameCenter.dx, greaterThan(markRect.right));
+      expect(nameCenter.dy, inInclusiveRange(markRect.top, markRect.bottom));
+      expect(tester.getCenter(welcome).dx, closeTo(400, 0.5));
       expect(find.text('@harbor.edu'), findsOneWidget);
     },
   );

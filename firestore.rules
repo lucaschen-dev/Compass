@@ -168,9 +168,8 @@ service cloud.firestore {
 
     function isSchoolAdministrator(schoolId) {
       let staff = administrationPath(schoolId);
-      return verifiedEmail()
+      return canJoinSchool(schoolId)
         && activeAccount(request.auth.uid)
-        && belongsToSchool(schoolId)
         && request.auth.token.email.lower() in get(staff).data.adminEmails;
     }
 
@@ -262,6 +261,19 @@ service cloud.firestore {
       // Credentials are granted by a trusted operator, never by a client.
       allow get: if verifiedEmail() && request.auth.uid == uid;
       allow list, write: if false;
+    }
+
+    match /supportRequests/{requestId} {
+      allow create: if requestId.matches('^[a-zA-Z0-9]{20}$')
+        && request.resource.data.keys().hasOnly(['subject', 'body', 'createdAt'])
+        && request.resource.data.subject is string
+        && request.resource.data.subject.trim().size() >= 1
+        && request.resource.data.subject.size() <= 120
+        && request.resource.data.body is string
+        && request.resource.data.body.trim().size() >= 1
+        && request.resource.data.body.size() <= 4000
+        && request.resource.data.createdAt == request.time;
+      allow read, update, delete: if false;
     }
 
     // Only the approved public catalogue is available before sign-in.

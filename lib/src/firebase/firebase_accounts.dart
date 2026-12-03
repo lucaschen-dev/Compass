@@ -37,6 +37,37 @@ Future<User> signInToCompassWithPassword(
   }
 }
 
+Future<User> signInToCompassWithGoogle(
+  FirebaseAuth auth, {
+  String? schoolDomain,
+}) async {
+  try {
+    final provider = GoogleAuthProvider()
+      ..setCustomParameters({
+        if (schoolDomain != null)
+          'hd': schoolDomain
+        else
+          'prompt': 'select_account',
+      });
+    final credential = kIsWeb
+        ? await auth.signInWithPopup(provider)
+        : await auth.signInWithProvider(provider);
+    final user = credential.user;
+    if (user == null || user.email?.isNotEmpty != true) {
+      throw const AccountException(
+        'Google did not share an email address. Try another account.',
+      );
+    }
+    return user;
+  } on FirebaseAuthException catch (error) {
+    throw _authError(error, creating: false);
+  } on FirebaseException catch (_) {
+    throw const AccountException(
+      'Could not reach Compass. Check your connection and try again.',
+    );
+  }
+}
+
 Future<Never> createCompassPasswordAccount(
   FirebaseAuth auth,
   String email,
@@ -437,29 +468,11 @@ class FirebaseSchoolAccounts implements SchoolAccounts {
     if (!supportsGoogle) {
       throw const AccountException('Google sign-in is not available.');
     }
-    try {
-      final provider = GoogleAuthProvider()
-        ..setCustomParameters({'hd': schoolEmailDomain(school)});
-      final credential = kIsWeb
-          ? await auth.signInWithPopup(provider)
-          : await auth.signInWithProvider(provider);
-      final user = credential.user;
-      final email = user?.email;
-      if (user == null || email == null || email.isEmpty) {
-        throw const AccountException(
-          'Google did not share an email address. Try another account.',
-        );
-      }
-      return await _loadOrEnroll(user);
-    } on AccountException {
-      rethrow;
-    } on FirebaseAuthException catch (error) {
-      throw _authError(error, creating: false);
-    } on FirebaseException {
-      throw const AccountException(
-        'Could not reach Compass. Check your connection and try again.',
-      );
-    }
+    final user = await signInToCompassWithGoogle(
+      auth,
+      schoolDomain: schoolEmailDomain(school),
+    );
+    return _loadOrEnroll(user);
   }
 
   @override

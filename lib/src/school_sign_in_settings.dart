@@ -8,10 +8,12 @@ class SchoolSignInSettings extends StatefulWidget {
     super.key,
     required this.repository,
     required this.schoolId,
+    this.showLoadStatus = false,
   });
 
   final SchoolRegistrationRepository repository;
   final String schoolId;
+  final bool showLoadStatus;
 
   @override
   State<SchoolSignInSettings> createState() => _SchoolSignInSettingsState();
@@ -64,9 +66,15 @@ class _SchoolSignInSettingsState extends State<SchoolSignInSettings> {
     future: _settings,
     builder: (context, snapshot) {
       final settings = snapshot.data;
-      if (snapshot.connectionState != ConnectionState.done ||
-          settings == null) {
-        return const SizedBox.shrink();
+      if (snapshot.connectionState != ConnectionState.done) {
+        return widget.showLoadStatus
+            ? const Center(child: CircularProgressIndicator())
+            : const SizedBox.shrink();
+      }
+      if (settings == null) {
+        return widget.showLoadStatus
+            ? const Text('Could not load the school settings.')
+            : const SizedBox.shrink();
       }
       return SwitchListTile.adaptive(
         contentPadding: EdgeInsets.zero,

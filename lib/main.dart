@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'src/account_deletion_ui.dart';
+import 'src/compass_admin_page.dart';
 import 'src/compass_welcome.dart';
 import 'src/calendar_storage.dart';
 import 'src/app_ui.dart';
@@ -33,7 +34,6 @@ import 'src/moderation/text_moderation.dart';
 import 'src/recommendations.dart';
 import 'src/school_calendar_data.dart';
 import 'src/school_demo.dart';
-import 'src/school_applications_page.dart';
 import 'src/school_registration_page.dart';
 import 'src/school_sign_in_settings.dart';
 
@@ -180,6 +180,7 @@ class _CompassAppState extends State<CompassApp> {
   final _communities = <String, CommunityController>{};
   late final Map<String, Object?> _stored;
   bool _choosingSchool = false;
+  bool _openingAdmin = false;
   final _pendingWrites = <String>{};
   final _readIdsBySchool = <String, Set<String>>{};
   final _friendIdsByAccount = <String, Set<String>>{};
@@ -320,10 +321,11 @@ class _CompassAppState extends State<CompassApp> {
     return true;
   }
 
-  Future<bool> _verifyRegistrationAccount(
+  Future<bool> _signInVerifiedAccount(
     BuildContext context, {
     String? applicantEmail,
     bool reuseSession = true,
+    bool adminLogin = false,
   }) async {
     final auth = FirebaseAuth.instance;
     bool matchesEmail(User? user) {
@@ -346,12 +348,19 @@ class _CompassAppState extends State<CompassApp> {
     final verified = await openExistingAccountSignIn(
       context,
       emailToVerify: applicantEmail,
+      title: adminLogin ? 'Admin Login' : null,
       pendingVerification: pendingVerification,
       onPassword: (email, password) async {
         await signInToCompassWithPassword(auth, email, password);
         await verifyCompassEmail(auth);
       },
-      onCreate: applicantEmail == null
+      onGoogle: adminLogin && allowsGoogleSignIn
+          ? () async {
+              await signInToCompassWithGoogle(auth);
+              await verifyCompassEmail(auth);
+            }
+          : null,
+      onCreate: applicantEmail == null && !adminLogin
           ? null
           : (email, password) =>
                 createCompassPasswordAccount(auth, email, password),
@@ -364,35 +373,52 @@ class _CompassAppState extends State<CompassApp> {
     return verified && user?.emailVerified == true && matchesEmail(user);
   }
 
-  Future<void> _reviewSchoolApplications(BuildContext context) async {
-    if (!await _verifyRegistrationAccount(context) || !context.mounted) return;
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return;
-    // App Review accounts still open their unlisted school.
-    if (_account == null &&
-        await _enterExistingAccount(user, reviewOnly: true)) {
-      if (context.mounted) {
-        Navigator.of(context).popUntil((route) => route.isFirst);
+  Future<void> _openAdminLogin(BuildContext context) async {
+    if (_openingAdmin) return;
+    _openingAdmin = true;
+    try {
+      final signedIn = await _signInVerifiedAccount(
+        context,
+        reuseSession: false,
+        adminLogin: true,
+      );
+      if (!signedIn || !context.mounted) return;
+      final auth = FirebaseAuth.instance;
+      final user = auth.currentUser;
+      if (user == null) return;
+      // App Review accounts still open their unlisted school.
+      if (await _enterExistingAccount(user, reviewOnly: true)) return;
+      final (canReview, schools) = await (
+        _registration.canReviewApplications(),
+        _registration.listAdminSchools(),
+      ).wait;
+      if (!context.mounted || auth.currentUser?.uid != user.uid) return;
+      if (!canReview && schools.isEmpty) {
+        showAppError(
+          context,
+          'No administrator access. Use the email and sign-in method assigned by your school.',
+        );
+        return;
       }
-      return;
-    }
-    if (!context.mounted ||
-        FirebaseAuth.instance.currentUser?.uid != user.uid) {
-      return;
-    }
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (reviewContext) => SchoolApplicationsPage(
-          repository: _registration,
-          onSwitchAccount: _account == null
-              ? () => _verifyRegistrationAccount(
-                  reviewContext,
-                  reuseSession: false,
-                )
-              : null,
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => CompassAdminPage(
+            repository: _registration,
+            canReviewApplications: canReview,
+            schools: schools,
+          ),
         ),
-      ),
-    );
+      );
+    } catch (_) {
+      if (context.mounted) {
+        showAppError(
+          context,
+          'Could not load administrator access. Try again.',
+        );
+      }
+    } finally {
+      _openingAdmin = false;
+    }
   }
 
   Future<void> _registerSchool(BuildContext context) async {
@@ -409,10 +435,8 @@ class _CompassAppState extends State<CompassApp> {
           loadApplication: () async => auth.currentUser?.emailVerified == true
               ? repository.loadMyApplication()
               : null,
-          verifyApplicant: (email) => _verifyRegistrationAccount(
-            applicationContext,
-            applicantEmail: email,
-          ),
+          verifyApplicant: (email) =>
+              _signInVerifiedAccount(applicationContext, applicantEmail: email),
           submit: repository.submitApplication,
         ),
       ),
@@ -684,9 +708,6 @@ class _CompassAppState extends State<CompassApp> {
             onRegister: _firebaseEnabled
                 ? () => _registerSchool(pickerContext)
                 : null,
-            onReview: _firebaseEnabled
-                ? () => _reviewSchoolApplications(pickerContext)
-                : null,
           ),
         ),
       );
@@ -934,6 +955,9 @@ class _CompassAppState extends State<CompassApp> {
                         )
                       : null,
                   onFindSchool: () => _chooseSchool(context),
+                  onAdminLogin: _firebaseEnabled
+                      ? () => _openAdminLogin(context)
+                      : null,
                   onActivateDemo: widget.demoBuild && !_demoActive
                       ? () => _activateDemo(context)
                       : null,
@@ -988,12 +1012,10 @@ class _SchoolPicker extends StatefulWidget {
     required this.loadSchools,
     required this.production,
     this.onRegister,
-    this.onReview,
   });
   final Future<List<DemoSchool>> Function() loadSchools;
   final bool production;
   final Future<void> Function()? onRegister;
-  final Future<void> Function()? onReview;
   @override
   State<_SchoolPicker> createState() => _SchoolPickerState();
 }
@@ -1004,15 +1026,7 @@ class _SchoolPickerState extends State<_SchoolPicker> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      actions: [
-        if (widget.onReview != null)
-          TextButton(
-            onPressed: _review,
-            child: const Text('Review applications'),
-          ),
-      ],
-    ),
+    appBar: AppBar(),
     body: SafeArea(
       top: false,
       child: FutureBuilder<List<DemoSchool>>(
@@ -1053,17 +1067,6 @@ class _SchoolPickerState extends State<_SchoolPicker> {
       if (mounted) {
         showAppError(context, 'Could not open school registration.');
       }
-    }
-  }
-
-  Future<void> _review() async {
-    try {
-      await widget.onReview!();
-      if (mounted) _refreshSchools();
-    } on SchoolRegistrationException catch (error) {
-      if (mounted) showAppError(context, error.message);
-    } catch (_) {
-      if (mounted) showAppError(context, 'Could not open applications.');
     }
   }
 

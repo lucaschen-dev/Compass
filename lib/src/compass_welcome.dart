@@ -10,11 +10,13 @@ class CompassWelcome extends StatefulWidget {
   const CompassWelcome({
     super.key,
     required this.onFindSchool,
+    this.onAdminLogin,
     this.onActivateDemo,
     this.deletionStatus,
   });
 
   final VoidCallback onFindSchool;
+  final VoidCallback? onAdminLogin;
   final VoidCallback? onActivateDemo;
   final Widget? deletionStatus;
 
@@ -102,6 +104,13 @@ class _CompassWelcomeState extends State<CompassWelcome> {
                           child: const Text('Find Your School'),
                         ),
                       ),
+                      if (widget.onAdminLogin case final onAdminLogin?) ...[
+                        const SizedBox(height: 8),
+                        TextButton(
+                          onPressed: onAdminLogin,
+                          child: const Text('Admin Login'),
+                        ),
+                      ],
                       const Spacer(),
                       ?widget.deletionStatus,
                       const CompassPolicyLinks(),

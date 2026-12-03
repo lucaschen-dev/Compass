@@ -34,6 +34,25 @@ void main() {
     );
   }
 
+  testWidgets('admin login is centered below school search', (tester) async {
+    var openedAdminLogin = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CompassWelcome(
+          onFindSchool: () {},
+          onAdminLogin: () => openedAdminLogin = true,
+        ),
+      ),
+    );
+    final school = tester.getCenter(find.text('Find Your School'));
+    final admin = find.widgetWithText(TextButton, 'Admin Login');
+    final adminCenter = tester.getCenter(admin);
+    expect(adminCenter.dx, closeTo(school.dx, 0.5));
+    expect(adminCenter.dy, greaterThan(school.dy));
+    await tester.tap(admin);
+    expect(openedAdminLogin, isTrue);
+  });
+
   testWidgets('internal mode requires a continuous ten-second window', (
     tester,
   ) async {

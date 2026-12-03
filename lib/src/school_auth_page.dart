@@ -229,7 +229,7 @@ class _SchoolAuthPageState extends State<SchoolAuthPage> {
   @override
   Widget build(BuildContext context) {
     final title = switch (_step) {
-      _AuthStep.login => 'Welcome back',
+      _AuthStep.login => 'Welcome Back',
       _AuthStep.first => 'First login',
       _AuthStep.forgot => 'Forgot password',
       _AuthStep.password =>
@@ -269,26 +269,36 @@ class _SchoolAuthPageState extends State<SchoolAuthPage> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          const Center(child: CompassWordmark(size: 26)),
-                          const SizedBox(height: 12),
                           Center(
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                SchoolMark(school: widget.school, size: 22),
-                                const SizedBox(width: 8),
-                                Text(
-                                  shortSchoolName(widget.school),
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .titleMedium,
-                                ),
-                              ],
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const CompassWordmark(size: 24),
+                                  const Padding(
+                                    padding: EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                    ),
+                                    child: Text(
+                                      '×',
+                                      style: TextStyle(fontSize: 22),
+                                    ),
+                                  ),
+                                  Text(
+                                    widget.school.name,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleLarge,
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                           const SizedBox(height: 36),
                           Text(
                             title,
+                            textAlign: TextAlign.center,
                             style: Theme.of(context).textTheme.headlineLarge,
                           ),
                           const SizedBox(height: 30),
