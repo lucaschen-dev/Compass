@@ -14,6 +14,7 @@ const {
 const {
   Bytes,
   collection,
+  collectionGroup,
   deleteDoc,
   deleteField,
   doc,
@@ -457,6 +458,283 @@ test('verified exact domains enroll in approved schools and legacy accounts rema
   await assertFails(updateDoc(legacy, { schoolId: 'example-high' }));
 });
 
+test('school resources are readable by members and writable by the registered school admin', async () => {
+  const schoolId = 'example-high';
+  const studentEmail = 'student@examplehigh.edu';
+  await environment.withSecurityRulesDisabled(async (admin) => {
+    const db = admin.firestore();
+    await setDoc(doc(db, 'schoolRegistry', schoolId), {
+      ...approvedSchool, status: 'approved',
+    });
+    await setDoc(doc(db, 'schoolAdministration', schoolId), {
+      emailDomain: approvedSchool.emailDomain, adminEmails: [schoolAdminEmail],
+    });
+    await setDoc(doc(db, 'users', 'student'), {
+      email: studentEmail, schoolId, name: 'School Member', grade: 11,
+    });
+  });
+  const office = verifiedDb('office', schoolAdminEmail);
+  const student = verifiedDb('student', studentEmail);
+  const otherSchool = verifiedDb('other', 'student@another.example');
+  const visitor = environment.unauthenticatedContext().firestore();
+  const item = (db) => doc(db, 'schools', schoolId, 'resources', 'handbook');
+  const resource = {
+    title: 'School handbook',
+    summary: 'Policies and school routines',
+    category: 'handbook',
+    url: 'https://examplehigh.edu/handbook',
+    updatedAt: serverTimestamp(),
+  };
+  await assertFails(setDoc(item(student), resource));
+  await assertFails(setDoc(item(office), { ...resource, url: 'javascript:alert(1)' }));
+  await assertFails(setDoc(item(office), { ...resource, url: 'https://office@external.example/' }));
+  await assertSucceeds(setDoc(item(office), resource));
+  assert.equal((await assertSucceeds(getDoc(item(student)))).data().title, resource.title);
+  const board = query(collection(student, 'schools', schoolId, 'resources'), orderBy('title'));
+  assert.equal((await assertSucceeds(getDocs(board))).size, 1);
+  await assertFails(getDoc(item(otherSchool)));
+  await assertFails(getDoc(item(visitor)));
+  await assertFails(updateDoc(item(student), { title: 'Unauthorized change' }));
+  await assertFails(deleteDoc(item(student)));
+  await assertSucceeds(updateDoc(item(office), {
+    title: 'Updated handbook', updatedAt: serverTimestamp(),
+  }));
+  await assertSucceeds(deleteDoc(item(office)));
+});
+
+
+test('school post categories are scoped to school admins and valid post references', async () => {
+  const schoolId = 'example-high';
+  const studentEmail = 'student@examplehigh.edu';
+  await environment.withSecurityRulesDisabled(async (admin) => {
+    const db = admin.firestore();
+    await setDoc(doc(db, 'schoolRegistry', schoolId), approvedSchool);
+    await setDoc(doc(db, 'schoolAdministration', schoolId), {
+      emailDomain: approvedSchool.emailDomain, adminEmails: [schoolAdminEmail],
+    });
+    await setDoc(doc(db, 'users', 'student'), {
+      email: studentEmail, schoolId, name: 'School Member', grade: 11,
+    });
+  });
+  const office = verifiedDb('office', schoolAdminEmail);
+  const student = verifiedDb('student', studentEmail);
+  const category = (db) => doc(db, 'schools', schoolId, 'postCategories', 'campus');
+  const data = {name: 'Campus news', active: true, updatedAt: serverTimestamp()};
+  await assertFails(setDoc(category(student), data));
+  await assertSucceeds(setDoc(category(office), data));
+  await assertSucceeds(getDoc(category(student)));
+  await assertFails(getDoc(category(as(outsider))));
+  const post = doc(student, 'schools', schoolId, 'posts', 'categorized');
+  const body = {authorId: 'student', authorName: 'School Member', title: 'Open studio',
+    body: 'The studio is open after class.', anonymous: false};
+  await assertFails(setDoc(post, {...body, categoryId: 'unknown'}));
+  await assertSucceeds(setDoc(post, {...body, categoryId: 'campus'}));
+  await assertSucceeds(updateDoc(category(office), {active: false, updatedAt: serverTimestamp()}));
+  await assertSucceeds(updateDoc(post, {title: 'Updated studio hours'}));
+});
+
+test('schoolwork enforces enrollment, guardian scope and revision-specific grades', async () => {
+  const schoolId = 'example-high';
+  const classId = 'science-11';
+  const office = verifiedDb('office', schoolAdminEmail);
+  const teacher = verifiedDb('science-teacher', 'science-teacher@examplehigh.edu');
+  const student = verifiedDb('member-one', 'member-one@examplehigh.edu');
+  const peer = verifiedDb('member-two', 'member-two@examplehigh.edu');
+  const guardian = verifiedDb('guardian-one', 'guardian-one@examplehigh.edu');
+  const outsider = verifiedDb('visitor', 'visitor@elsewhere.edu');
+  await environment.withSecurityRulesDisabled(async (admin) => {
+    const db = admin.firestore();
+    await setDoc(doc(db, 'schoolRegistry', schoolId), approvedSchool);
+    await setDoc(doc(db, 'schoolAdministration', schoolId), {
+      emailDomain: approvedSchool.emailDomain, adminEmails: [schoolAdminEmail],
+    });
+    for (const uid of ['science-teacher', 'member-one', 'member-two', 'guardian-one']) {
+      await setDoc(doc(db, 'users', uid), {
+        name: uid, email: uid + '@examplehigh.edu', schoolId, grade: 11,
+      });
+    }
+  });
+
+  const section = (db) => doc(db, 'schools', schoolId, 'classSections', classId);
+  const roster = (db, uid) => doc(section(db), 'members', uid);
+  const access = (db, uid) => doc(db, 'schools', schoolId, 'academicAccess', uid, 'classes', classId);
+  const enrollment = (db, uid, role, studentUid = null) => {
+    const batch = writeBatch(db);
+    batch.set(roster(db, uid), {name: uid, role, studentUid, updatedAt: serverTimestamp()});
+    batch.set(access(db, uid), {classId, updatedAt: serverTimestamp()});
+    if (role === 'teacher') {
+      batch.set(doc(db, 'schools', schoolId, 'facultyAssignments', classId + ':' + uid),
+        {classId, uid, updatedAt: serverTimestamp()});
+    }
+    return batch.commit();
+  };
+  const title = {title: 'Environmental Science', term: 'Fall', updatedAt: serverTimestamp()};
+  await assertFails(setDoc(section(student), title));
+  await assertSucceeds(setDoc(section(office), title));
+  await assertFails(setDoc(roster(office, 'member-one'), {
+    name: 'member-one', role: 'student', studentUid: null, updatedAt: serverTimestamp(),
+  }));
+  await assertFails(enrollment(student, 'member-one', 'teacher'));
+  await assertFails(enrollment(office, 'visitor', 'student'));
+  await assertSucceeds(enrollment(office, 'science-teacher', 'teacher'));
+  await assertSucceeds(enrollment(office, 'member-one', 'student'));
+  await assertSucceeds(enrollment(office, 'member-two', 'student'));
+  await assertSucceeds(enrollment(office, 'guardian-one', 'guardian', 'member-one'));
+  await assertSucceeds(getDoc(section(student)));
+  await assertSucceeds(getDocs(collection(student, 'schools', schoolId, 'academicAccess', 'member-one', 'classes')));
+  await assertFails(getDoc(access(peer, 'member-one')));
+  await assertFails(getDoc(roster(student, 'member-two')));
+  await assertSucceeds(getDoc(roster(guardian, 'member-one')));
+  await assertFails(getDoc(roster(guardian, 'member-two')));
+  await assertFails(getDocs(collection(section(guardian), 'members')));
+  await assertFails(getDocs(collection(student, 'schools', schoolId, 'classSections')));
+  await assertSucceeds(getDocs(collection(office, 'schools', schoolId, 'classSections')));
+  await assertSucceeds(getDocs(collection(section(teacher), 'members')));
+  await assertFails(getDoc(section(outsider)));
+
+  const topic = (db) => doc(section(db), 'materials', 'habitats');
+  const content = {kind: 'topic', title: 'Campus habitats', text: 'Field notes',
+    link: '', updatedAt: serverTimestamp()};
+  await assertFails(setDoc(topic(student), content));
+  await assertFails(setDoc(topic(teacher), {...content, link: 'http://examplehigh.edu/file'}));
+  await assertSucceeds(setDoc(topic(teacher), content));
+  await assertSucceeds(getDocs(collection(section(student), 'materials')));
+  await assertSucceeds(getDoc(topic(guardian)));
+  await assertFails(getDoc(topic(outsider)));
+
+  const record = (db, uid) => doc(section(db), 'attendance', '2026-12-02', 'records', uid);
+  await assertFails(setDoc(record(student, 'member-one'), {
+    status: 'present', markedBy: 'member-one', updatedAt: serverTimestamp(),
+  }));
+  await assertSucceeds(setDoc(record(teacher, 'member-one'), {
+    status: 'late', markedBy: 'science-teacher', updatedAt: serverTimestamp(),
+  }));
+  await assertSucceeds(setDoc(record(office, 'member-one'), {
+    status: 'excused', markedBy: 'office', updatedAt: serverTimestamp(),
+    attendanceScope: schoolId + ':member-one',
+  }));
+  assert.equal((await assertSucceeds(getDoc(record(guardian, 'member-one')))).data().status, 'excused');
+  await assertFails(getDoc(record(guardian, 'member-two')));
+  await assertFails(getDoc(record(peer, 'member-one')));
+  await assertFails(getDocs(collection(section(guardian), 'attendance', '2026-12-02', 'records')));
+  const totals = (db) => query(collectionGroup(db, 'records'),
+    where('attendanceScope', '==', schoolId + ':member-one'));
+  assert.equal((await assertSucceeds(getDocs(totals(student)))).size, 1);
+  await assertFails(getDocs(totals(peer)));
+  await assertFails(getDocs(collectionGroup(student, 'records')));
+
+  const assignment = (db) => doc(section(db), 'assignments', 'journal');
+  const submission = (db) => doc(assignment(db), 'submissions', 'member-one');
+  const feedback = (db) => doc(assignment(db), 'feedback', 'member-one');
+  const work = {text: 'My field notes', link: '', revision: 'A'.repeat(20), updatedAt: serverTimestamp()};
+  const grade = {score: 95, feedback: 'Clear observations.', revision: work.revision,
+    gradedBy: 'science-teacher', updatedAt: serverTimestamp()};
+  await assertSucceeds(setDoc(assignment(teacher), {
+    title: 'Journal', instructions: 'Observe three species.', due: '2026-12-12', updatedAt: serverTimestamp(),
+  }));
+  await assertSucceeds(getDoc(assignment(guardian)));
+  await assertFails(getDoc(assignment(outsider)));
+  await assertFails(setDoc(submission(guardian), work));
+  await assertFails(setDoc(submission(student), {...work, link: 'http://examplehigh.edu/file'}));
+  await assertSucceeds(setDoc(submission(student), work));
+  await assertFails(getDoc(submission(peer)));
+  await assertSucceeds(getDoc(submission(guardian)));
+  await assertFails(setDoc(feedback(student), {...grade, gradedBy: 'member-one'}));
+  await assertSucceeds(setDoc(feedback(teacher), grade));
+  assert.equal((await assertSucceeds(getDoc(feedback(guardian)))).data().score, 95);
+  await assertFails(getDoc(feedback(peer)));
+  await assertSucceeds(setDoc(submission(student), {...work, revision: 'B'.repeat(20)}));
+  await assertFails(setDoc(feedback(teacher), grade));
+  await assertSucceeds(setDoc(feedback(teacher), {...grade, revision: 'B'.repeat(20)}));
+  const revision = 'F'.repeat(20);
+  const part = (db) => doc(submission(db), 'assignmentFiles', revision + '-0');
+  const file = Bytes.fromUint8Array(new Uint8Array([1, 2, 3, 4]));
+  const upload = {
+    ...work, text: '', revision,
+    attachment: {id: revision, name: 'Field notes.pdf', size: 4},
+  };
+  await assertFails(setDoc(submission(student), upload));
+  await assertFails(setDoc(part(student), {bytes: file}));
+  const withAttachment = writeBatch(student);
+  withAttachment.set(submission(student), upload);
+  withAttachment.set(part(student), {bytes: file});
+  await assertSucceeds(withAttachment.commit());
+  assert.deepEqual((await assertSucceeds(getDoc(part(teacher)))).data().bytes.toUint8Array(),
+    file.toUint8Array());
+  await assertSucceeds(getDoc(part(guardian)));
+  await assertFails(getDoc(part(peer)));
+  await assertFails(setDoc(part(student), {bytes: file}));
+  const replace = writeBatch(student);
+  replace.set(submission(student), {...work, revision: 'G'.repeat(20)});
+  replace.delete(part(student));
+  await assertSucceeds(replace.commit());
+  await assertFails(getDoc(part(student)));
+
+  const teaching = (db, uid) => doc(db, 'schools', schoolId,
+    'facultyAssignments', classId + ':' + uid);
+  await assertSucceeds(getDoc(teaching(student, 'science-teacher')));
+  await assertFails(getDoc(teaching(outsider, 'science-teacher')));
+  await assertFails(setDoc(teaching(office, 'member-one'),
+    {classId, uid: 'member-one', updatedAt: serverTimestamp()}));
+
+  const quizCategory = (db, sectionId = classId) => doc(db, 'schools', schoolId,
+    'classSections', sectionId, 'gradeCategories', 'quizzes');
+  const quizWeight = {name: 'Quizzes', weight: 22.5, updatedAt: serverTimestamp()};
+  await assertFails(setDoc(quizCategory(student), quizWeight));
+  await assertFails(setDoc(quizCategory(teacher, 'foreign'), quizWeight));
+  await assertFails(setDoc(quizCategory(teacher), {...quizWeight, weight: 101}));
+  await assertSucceeds(setDoc(quizCategory(teacher), quizWeight));
+  await assertSucceeds(getDoc(quizCategory(student)));
+  const quiz = (db) => doc(section(db), 'assignments', 'quiz');
+  const quizTask = { title: 'Quiz', instructions: 'In class', due: '2026-12-13',
+    points: 12, categoryId: 'quizzes', delivery: 'online',
+    dueAtMillis: Date.UTC(2026, 11, 13, 23, 59), updatedAt: serverTimestamp() };
+  await assertFails(setDoc(quiz(teacher), {...quizTask, categoryId: 'unknown'}));
+  await assertSucceeds(setDoc(quiz(teacher), quizTask));
+  const quizScore = (db) => doc(quiz(db), 'feedback', 'member-one');
+  const offline = {...grade, score: 10.5, outOf: 12, revision: 'offline'};
+  await assertFails(setDoc(quizScore(teacher), {...offline, score: 13}));
+  await assertFails(setDoc(quizScore(teacher), {...offline, outOf: 100}));
+  await assertSucceeds(setDoc(quizScore(teacher), offline));
+  assert.equal((await assertSucceeds(getDoc(quizScore(student)))).data().score, 10.5);
+  await assertFails(getDoc(quizScore(peer)));
+  const quizWork = doc(quiz(student), 'submissions', 'member-one');
+  const firstWork = {...work, revision: 'C'.repeat(20), firstSubmittedAt: serverTimestamp()};
+  await assertFails(setDoc(quizWork, work));
+  await assertSucceeds(setDoc(quizWork, firstWork));
+  const initialReceipt = (await assertSucceeds(getDoc(quizWork))).data().firstSubmittedAt;
+  await assertFails(setDoc(quizWork, {...firstWork, revision: 'D'.repeat(20)}));
+  await assertSucceeds(setDoc(quizWork, {
+    ...firstWork, revision: 'D'.repeat(20), firstSubmittedAt: initialReceipt,
+  }));
+  assert.ok(initialReceipt.isEqual((await getDoc(quizWork)).data().firstSubmittedAt));
+  const offlineTask = (db) => doc(section(db), 'assignments', 'offline-lab');
+  await assertSucceeds(setDoc(offlineTask(teacher), {...quizTask, delivery: 'offline'}));
+  await assertFails(setDoc(doc(offlineTask(student), 'submissions', 'member-one'), firstWork));
+  const finalScore = (db) => doc(section(db), 'courseGrades', 'member-one');
+  const finalGrade = {score: 89.06, gradedBy: 'science-teacher', updatedAt: serverTimestamp()};
+  await assertFails(setDoc(finalScore(student), finalGrade));
+  await assertSucceeds(setDoc(finalScore(teacher), finalGrade));
+  await assertFails(getDoc(finalScore(student)));
+  await assertFails(getDoc(finalScore(guardian)));
+  const term = (db) => doc(db, 'schools', schoolId, 'reportCardTerms', 'term-Fall');
+  const release = {term: 'Fall', updatedAt: serverTimestamp()};
+  await assertFails(setDoc(term(teacher), release));
+  await assertSucceeds(setDoc(term(office), release));
+  assert.equal((await assertSucceeds(getDoc(finalScore(student)))).data().score, 89.06);
+  await assertSucceeds(getDoc(finalScore(guardian)));
+  await assertFails(getDoc(finalScore(peer)));
+  await assertFails(setDoc(finalScore(teacher), {...finalGrade, score: 98}));
+  const withdraw = writeBatch(office);
+  withdraw.delete(roster(office, 'member-one'));
+  withdraw.delete(access(office, 'member-one'));
+  await assertSucceeds(withdraw.commit());
+  await assertFails(getDoc(assignment(guardian)));
+  await assertFails(getDoc(topic(guardian)));
+  await assertFails(getDoc(submission(guardian)));
+  await assertFails(getDoc(feedback(student)));
+});
+
 test('posts keep validated school attribution and omit author names when anonymous', async () => {
   const path = ['schools', school, 'posts', 'author-attribution'];
   const post = doc(as(alice), ...path);
@@ -528,6 +806,34 @@ test('directory publication is opt-in, names-only, and scoped to the school', as
   await assertFails(deleteDoc(doc(directory(aliceDb), teacher.uid)));
   await assertSucceeds(deleteDoc(other));
   assert.deepEqual((await getDocs(directory(aliceDb))).docs.map((member) => member.id), [alice.uid]);
+});
+
+test('school contacts can start a direct conversation with school and block enforcement', async () => {
+  const sender = verifiedDb(alice.uid, email(alice));
+  const recipient = verifiedDb(peer.uid, email(peer));
+  await assertSucceeds(setDoc(doc(directory(recipient), peer.uid), {name: peer.name}));
+  const direct = (target) => ({
+    ...pending(alice, target),
+    recipientName: target.name,
+    status: 'accepted',
+  });
+  const chat = invitation(sender, alice, peer);
+  await assertFails(setDoc(chat, {...direct(peer), recipientName: 'Wrong Name'}));
+  await assertFails(setDoc(invitation(sender, alice, teacher), direct(teacher)));
+  await assertFails(setDoc(invitation(sender, alice, outsider), direct(outsider)));
+  const block = doc(recipient, 'users', peer.uid, 'schools', school, 'blocked', alice.uid);
+  await environment.withSecurityRulesDisabled(async (admin) => {
+    const db = admin.firestore();
+    await setDoc(doc(db, block.path), {name: alice.name});
+  });
+  await assertFails(setDoc(chat, direct(peer)));
+  await environment.withSecurityRulesDisabled(async (admin) => {
+    await deleteDoc(doc(admin.firestore(), block.path));
+  });
+  await assertSucceeds(setDoc(chat, pending(alice, peer)));
+  await assertSucceeds(setDoc(chat, direct(peer)));
+  assert.equal((await assertSucceeds(getDoc(invitation(recipient, alice, peer)))).data().status,
+    'accepted');
 });
 
 test('an invitation by exact code remains private and needs recipient acceptance', async () => {
@@ -1021,4 +1327,190 @@ test('new photo bytes are private until review and approved photo bytes cannot b
   await assertFails(updateDoc(publicRef, { photos: [png, png] }));
   await assertFails(updateDoc(publicRef, { title: 'Fuck you' }));
   assert.equal((await assertSucceeds(getDoc(privateRef))).data().status, 'approved');
+});
+
+test('school and grade chats enforce membership, sender identity, replies and reports', async () => {
+  const aliceDb = as(alice);
+  const peerDb = as(peer);
+  await environment.withSecurityRulesDisabled(async (admin) => {
+    await updateDoc(doc(admin.firestore(), 'users', peer.uid), { grade: 10 });
+  });
+  const room = (db, id) => collection(db, 'schools', school, 'groupChats', id, 'messages');
+  const byAlice = 'alice:aaaaaaaaaaaaaaaaaaaa';
+  const data = { ...textMessage(alice, 'Welcome back.'), senderName: alice.name };
+  await assertSucceeds(setDoc(doc(room(aliceDb, 'school'), byAlice), data));
+  await assertSucceeds(setDoc(doc(room(aliceDb, 'grade-11'), byAlice), data));
+  await assertFails(setDoc(doc(room(aliceDb, 'grade-10'), byAlice), data));
+  await assertFails(setDoc(doc(room(aliceDb, 'grade-11'), 'alice:bbbbbbbbbbbbbbbbbbbb'), {
+    ...data, senderName: peer.name,
+  }));
+  await assertSucceeds(getDocs(query(room(peerDb, 'school'), orderBy('createdAt', 'desc'), limit(50))));
+  await assertFails(getDocs(query(room(peerDb, 'school'), limit(51))));
+  await assertSucceeds(getDocs(query(room(as(teacher), 'grade-11'), limit(50))));
+  await assertFails(getDocs(query(room(peerDb, 'grade-11'), limit(50))));
+  await assertFails(getDoc(doc(room(as(outsider), 'school'), byAlice)));
+  await assertFails(updateDoc(doc(peerDb, 'users', peer.uid), { grade: 11 }));
+
+  const peerReply = { ...textMessage(peer, 'Hi Alice.'), senderName: peer.name, replyTo: byAlice };
+  await assertSucceeds(setDoc(doc(room(peerDb, 'school'), 'peer:aaaaaaaaaaaaaaaaaaaa'), peerReply));
+  await assertFails(setDoc(doc(room(peerDb, 'grade-10'), 'peer:aaaaaaaaaaaaaaaaaaaa'), peerReply));
+  await assertSucceeds(updateDoc(doc(room(peerDb, 'school'), byAlice), {
+    reactions: { [peer.uid]: '👍' },
+  }));
+  await assertFails(updateDoc(doc(room(peerDb, 'school'), byAlice), {
+    senderName: peer.name,
+  }));
+
+  await assertSucceeds(setDoc(reportRecord(as(teacher), 'school-message'), reportData({
+    kind: 'groupMessage', parentId: 'grade-11', contentId: byAlice,
+    title: '', body: 'Welcome back.',
+  })));
+  await assertFails(setDoc(reportRecord(peerDb, 'other-grade-message'), reportData({
+    kind: 'groupMessage', parentId: 'grade-11', contentId: byAlice,
+    reporterId: peer.uid, title: '', body: 'Welcome back.',
+  })));
+});
+
+test('custom group names belong to their creator and conversation settings are private', async () => {
+  const aliceDb = as(alice);
+  const teacherDb = as(teacher);
+  const peerDb = as(peer);
+  const groupId = 'custom-' + 'A'.repeat(20);
+  const groups = (db) => collection(db, 'schools', school, 'groupChats');
+  const room = (db) => doc(groups(db), groupId);
+  const details = {
+    name: 'Robotics', ownerId: alice.uid, participants: [alice.uid, teacher.uid],
+    updatedAt: serverTimestamp(),
+  };
+  await assertFails(setDoc(room(aliceDb), {...details, participants: [alice.uid, outsider.uid]}));
+  await assertSucceeds(setDoc(room(aliceDb), details));
+  await assertSucceeds(getDoc(room(teacherDb)));
+  await assertFails(getDoc(room(peerDb)));
+  assert.equal((await assertSucceeds(getDocs(query(groups(teacherDb),
+    where('participants', 'array-contains', teacher.uid))))).size, 1);
+  const rename = { name: 'Friday Robotics', updatedAt: serverTimestamp() };
+  await assertFails(updateDoc(room(teacherDb), rename));
+  await assertSucceeds(updateDoc(room(aliceDb), rename));
+  await assertFails(updateDoc(room(aliceDb), { ...rename, ownerId: teacher.uid }));
+  await assertFails(setDoc(doc(groups(aliceDb), 'school'), rename));
+  const preferences = (db, id) => doc(db, 'users', alice.uid, 'schools', school, 'chatPreferences', id);
+  const changes = {pinned: true, muted: true, updatedAt: serverTimestamp()};
+  await assertSucceeds(setDoc(preferences(aliceDb, 'campus:' + groupId), changes));
+  await assertSucceeds(setDoc(preferences(aliceDb, teacher.uid), changes));
+  await assertFails(getDoc(preferences(teacherDb, teacher.uid)));
+  await assertFails(setDoc(preferences(teacherDb, teacher.uid), changes));
+  const device = (db) => doc(db, 'users', alice.uid, 'schools', school, 'pushDevices', 'device-1');
+  await assertSucceeds(setDoc(device(aliceDb), {
+    fid: 'A'.repeat(22), updatedAt: serverTimestamp(),
+  }));
+  await assertFails(getDoc(device(teacherDb)));
+});
+
+test('school admin controls private post review and only exact approved content publishes', async () => {
+  const schoolId = 'review-high';
+  const signedIn = (uid) => environment.authenticatedContext(uid, {
+    email: `${uid}@examplehigh.edu`,
+    email_verified: true,
+    firebase: { sign_in_provider: 'password' },
+  }).firestore();
+  const student = signedIn('review-student');
+  const classmate = signedIn('review-peer');
+  const office = signedIn('review-office');
+  const outside = signedIn('outside-office');
+  await environment.withSecurityRulesDisabled(async (admin) => {
+    const db = admin.firestore();
+    for (const id of [schoolId, 'other-high']) {
+      await setDoc(doc(db, 'schoolRegistry', id), approvedSchool);
+      await setDoc(doc(db, 'schoolAdministration', id), {
+        emailDomain: approvedSchool.emailDomain,
+        adminEmails: [id === schoolId ? 'review-office@examplehigh.edu' : 'outside-office@examplehigh.edu'],
+      });
+    }
+    for (const uid of ['review-student', 'review-peer']) {
+      await setDoc(doc(db, 'users', uid), {
+        email: `${uid}@examplehigh.edu`, name: 'School Student', grade: 11,
+        schoolId, updatedAt: serverTimestamp(),
+      });
+    }
+  });
+  const ref = (db, ...segments) => doc(db, 'schools', schoolId, ...segments);
+  for (const groupId of ['school', 'grade-11']) {
+    const room = (db) => ref(db, 'groupChats', groupId);
+    const name = {name: 'Example group', updatedAt: serverTimestamp()};
+    await assertFails(setDoc(room(student), name));
+    await assertFails(setDoc(room(outside), name));
+    await assertSucceeds(setDoc(room(office), name));
+    await assertSucceeds(getDoc(room(student)));
+    await assertSucceeds(updateDoc(room(office), {...name, name: 'New name'}));
+  }
+  const settings = (db) => ref(db, 'communitySettings', 'postReview');
+  const reviewed = { reviewedAt: serverTimestamp(), reviewedBy: 'review-office' };
+  const policy = (required) => ({ required, updatedAt: serverTimestamp() });
+  const body = {
+    id: 'school-post', authorId: 'review-student', authorName: 'School Student',
+    title: 'Campus music', body: 'Practice after school', category: 'other', subtag: 'Student life',
+    at: new Date().toISOString(), anonymous: false, priority: 'Normal', askedPerson: null, photos: [], likes: 0,
+  };
+  const pendingPost = (post) => ({
+    post, authorId: post.authorId, status: 'pending', submittedAt: serverTimestamp(),
+  });
+  await assertFails(setDoc(settings(student), policy(true)));
+  await assertFails(setDoc(settings(outside), policy(true)));
+  await assertSucceeds(setDoc(settings(office), policy(true)));
+  await assertSucceeds(getDoc(settings(student)));
+  await assertFails(setDoc(ref(student, 'posts', body.id), body));
+  await assertFails(setDoc(ref(student, 'postSubmissions', body.id), pendingPost({ ...body, body: '你去死' })));
+  await assertFails(setDoc(ref(student, 'postSubmissions', body.id), pendingPost({ ...body, title: 'You asshole' })));
+  await assertSucceeds(setDoc(ref(student, 'postSubmissions', body.id), pendingPost(body)));
+  await assertSucceeds(getDoc(ref(student, 'postSubmissions', body.id)));
+  const own = query(collection(student, 'schools', schoolId, 'postSubmissions'),
+    where('authorId', '==', body.authorId), orderBy(documentId(), 'desc'), limit(20));
+  assert.equal((await assertSucceeds(getDocs(own))).size, 1);
+  await assertFails(getDoc(ref(classmate, 'postSubmissions', body.id)));
+  await assertFails(getDoc(ref(outside, 'postSubmissions', body.id)));
+  const reviewQueue = query(collection(office, 'schools', schoolId, 'postSubmissions'),
+    where('status', '==', 'pending'), limit(25));
+  assert.equal((await assertSucceeds(getDocs(reviewQueue))).size, 1);
+  assert.equal((await getDoc(ref(classmate, 'posts', body.id))).exists(), false);
+  await assertFails(updateDoc(ref(student, 'postSubmissions', body.id), { ...reviewed, status: 'approved' }));
+  await assertFails(updateDoc(ref(office, 'postSubmissions', body.id), { ...reviewed, status: 'approved' }));
+  const approval = (post) => {
+    const batch = writeBatch(office);
+    batch.set(ref(office, 'posts', body.id), post);
+    batch.update(ref(office, 'postSubmissions', body.id), { ...reviewed, status: 'approved' });
+    return batch.commit();
+  };
+  await assertFails(approval({ ...body, body: 'Changed by the reviewer' }));
+  await assertSucceeds(approval(body));
+  assert.equal((await assertSucceeds(getDoc(ref(classmate, 'posts', body.id)))).data().body, body.body);
+  await assertFails(updateDoc(ref(student, 'posts', body.id), { body: 'Edited after review' }));
+
+  const declined = { ...body, id: 'declined-post' };
+  await assertSucceeds(setDoc(ref(student, 'postSubmissions', declined.id), pendingPost(declined)));
+  await assertSucceeds(updateDoc(ref(office, 'postSubmissions', declined.id), { ...reviewed, status: 'rejected' }));
+  assert.equal((await getDoc(ref(student, 'postSubmissions', declined.id))).get('status'), 'rejected');
+  assert.equal((await getDoc(ref(classmate, 'posts', declined.id))).exists(), false);
+
+  const album = {
+    ...body, id: 'approved-album', category: 'gallery', subtag: 'Campus',
+    photos: ['iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aQioAAAAASUVORK5CYII='],
+  };
+  await assertSucceeds(setDoc(ref(student, 'photoSubmissions', album.id), {
+    ...album, status: 'pending', submittedAt: serverTimestamp(),
+  }));
+  const gallery = writeBatch(office);
+  gallery.set(ref(office, 'posts', album.id), album);
+  gallery.update(ref(office, 'photoSubmissions', album.id), {
+    ...reviewed, status: 'approved', photos: deleteField(),
+  });
+  await assertSucceeds(gallery.commit());
+  assert.deepEqual((await getDoc(ref(classmate, 'posts', album.id))).get('photos'), album.photos);
+  assert.equal((await getDoc(ref(student, 'photoSubmissions', album.id))).get('photos'), undefined);
+
+  await assertSucceeds(updateDoc(settings(office), policy(false)));
+  await assertFails(setDoc(ref(student, 'posts', declined.id), declined));
+  await assertFails(setDoc(ref(student, 'posts', 'fresh-post'), {
+    ...body, id: 'fresh-post', title: '你去死',
+  }));
+  await assertSucceeds(setDoc(ref(student, 'posts', 'fresh-post'), { ...body, id: 'fresh-post' }));
 });

@@ -6,13 +6,16 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_ui.dart';
+import 'chat_attachments.dart';
 import 'chat_components.dart';
 import 'chat_reply_gesture.dart';
 import 'data/friend_repository.dart';
 import 'data/school_chat_repository.dart';
+import 'data/school_chat_groups.dart';
 import 'data/school_moderation.dart';
 import 'moderation/text_moderation.dart';
 import 'school_moderation_ui.dart';
+import 'school_group_ui.dart';
 
 class SchoolChatPage extends StatefulWidget {
   const SchoolChatPage({
@@ -22,10 +25,11 @@ class SchoolChatPage extends StatefulWidget {
     required this.onAddFriend,
     this.moderation,
     this.localPreferences,
-    this.navigation,
     this.onClose,
     this.initialConversation,
     this.onSelectConversation,
+    this.rooms = const [],
+    this.groups,
   });
 
   final FriendRepository friends;
@@ -33,10 +37,11 @@ class SchoolChatPage extends StatefulWidget {
   final VoidCallback onAddFriend;
   final SchoolModeration? moderation;
   final SharedPreferencesAsync? localPreferences;
-  final Widget? navigation;
   final VoidCallback? onClose;
   final String? initialConversation;
   final ValueChanged<String>? onSelectConversation;
+  final List<SchoolChatRoom> rooms;
+  final SchoolChatGroups? groups;
 
   @override
   State<SchoolChatPage> createState() => _SchoolChatPageState();
@@ -47,6 +52,10 @@ class _SchoolChatPageState extends State<SchoolChatPage> {
   String _query = '';
   late String? _selection = widget.initialConversation;
   Set<String> _pinned = {};
+  Map<String, ChatPreference> _preferences = {};
+  List<SchoolChatRoom> _rooms = [];
+  StreamSubscription<List<SchoolChatRoom>>? _roomsSub;
+  StreamSubscription<Map<String, ChatPreference>>? _prefsSub;
   String get _pinsKey => 'compass.preview.chat.${widget.chat.uid}.pins';
 
   @override
@@ -54,6 +63,8 @@ class _SchoolChatPageState extends State<SchoolChatPage> {
     super.initState();
     _requests = widget.friends.watchRequests();
     unawaited(_restorePins());
+    _watchRooms();
+    _watchPreferences();
   }
 
   @override
@@ -68,7 +79,38 @@ class _SchoolChatPageState extends State<SchoolChatPage> {
       _pinned = {};
       unawaited(_restorePins());
     }
+    if (oldWidget.groups != widget.groups ||
+        oldWidget.rooms.map((room) => room.id).join('|') !=
+            widget.rooms.map((room) => room.id).join('|')) {
+      _watchRooms();
+    }
+    if (oldWidget.groups != widget.groups) _watchPreferences();
   }
+
+  void _watchRooms() {
+    unawaited(_roomsSub?.cancel());
+    _rooms = widget.rooms;
+    _roomsSub = widget.groups?.watchRooms(widget.rooms).listen((rooms) {
+      if (mounted) setState(() => _rooms = rooms);
+    }, onError: (Object _) {});
+  }
+
+  void _watchPreferences() {
+    unawaited(_prefsSub?.cancel());
+    _preferences = {};
+    _prefsSub = widget.groups?.watchPreferences().listen((preferences) {
+      if (mounted) setState(() => _preferences = preferences);
+    }, onError: (Object _) {});
+  }
+
+  @override
+  void dispose() {
+    unawaited(_roomsSub?.cancel());
+    unawaited(_prefsSub?.cancel());
+    super.dispose();
+  }
+
+  bool _isPinned(String id) => _preferences[id]?.pinned ?? _pinned.contains(id);
 
   Future<void> _restorePins() async {
     final key = _pinsKey;
@@ -83,12 +125,76 @@ class _SchoolChatPageState extends State<SchoolChatPage> {
   }
 
   Future<void> _togglePin(String id) async {
+    if (widget.groups case final groups?) {
+      await appSave(
+        context,
+        () => groups.setPreference(id, pinned: !_isPinned(id)),
+      );
+      return;
+    }
     final next = {..._pinned};
     if (!next.remove(id)) next.add(id);
     await appSave(context, () async {
       await widget.localPreferences?.setStringList(_pinsKey, next.toList());
       if (mounted) setState(() => _pinned = next);
     });
+  }
+
+  Future<void> _toggleMute(String id) async {
+    if (widget.groups case final groups?) {
+      await appSave(
+        context,
+        () => groups.setPreference(
+          id,
+          muted: !(_preferences[id]?.muted ?? false),
+        ),
+      );
+    }
+  }
+
+  Future<void> _rename(SchoolChatRoom room) async {
+    final groups = widget.groups;
+    if (groups == null) return;
+    final name = await askChatGroupName(
+      context,
+      'Rename group',
+      name: room.name,
+    );
+    if (name != null && mounted) {
+      await appSave(context, () => groups.rename(room, name));
+    }
+  }
+
+  void _open(String id, String name, {required bool split}) {
+    if (split) {
+      setState(() => _selection = id);
+    } else {
+      openSchoolConversation(
+        context,
+        chat: widget.chat,
+        peerId: id,
+        peerName: name,
+        moderation: widget.moderation,
+      );
+    }
+    widget.onSelectConversation?.call(id);
+  }
+
+  Future<void> _createGroup(bool split) async {
+    final groups = widget.groups;
+    if (groups == null) return;
+    final room = await createSchoolChatGroup(
+      context,
+      groups,
+      widget.friends,
+      widget.moderation,
+    );
+    if (room != null && mounted) {
+      if (!_rooms.any((entry) => entry.id == room.id)) {
+        setState(() => _rooms = [..._rooms, room]);
+      }
+      _open(room.id, room.name, split: split);
+    }
   }
 
   @override
@@ -107,13 +213,6 @@ class _SchoolChatPageState extends State<SchoolChatPage> {
                         true,
                   )
                   .toList();
-        final incoming = requests
-            .where(
-              (request) =>
-                  request.isIncoming(uid) &&
-                  request.status == FriendRequestStatus.pending,
-            )
-            .length;
         final accepted =
             [
               for (final request in requests)
@@ -123,20 +222,30 @@ class _SchoolChatPageState extends State<SchoolChatPage> {
                     name: request.otherName(uid) ?? 'School member',
                   ),
             ]..sort((a, b) {
-              final aPinned = _pinned.contains(a.id);
-              final bPinned = _pinned.contains(b.id);
+              final aPinned = _isPinned(a.id);
+              final bPinned = _isPinned(b.id);
               if (aPinned != bPinned) return aPinned ? -1 : 1;
               return a.name.toLowerCase().compareTo(b.name.toLowerCase());
             });
+        final allConversations = [
+          for (final room in _rooms) (id: room.id, name: room.name),
+          ...accepted,
+        ];
+        final conversations = [
+          ...allConversations.where((item) => _isPinned(item.id)),
+          ...allConversations.where((item) => !_isPinned(item.id)),
+        ];
         final selected =
-            accepted.where((friend) => friend.id == _selection).firstOrNull ??
-            accepted.firstOrNull;
-        final visible = accepted
+            conversations
+                .where((friend) => friend.id == _selection)
+                .firstOrNull ??
+            accepted.firstOrNull ??
+            conversations.firstOrNull;
+        final visible = conversations
             .where((friend) => friend.name.toLowerCase().contains(_query))
             .toList();
         return ChatWorkspace(
-          navigation: widget.navigation,
-          insetTitleBar: widget.onClose != null,
+          insetTitleBar: widget.onClose != null && usesMacChatLayout,
           detail: selected == null
               ? null
               : _SchoolConversationPage(
@@ -156,62 +265,63 @@ class _SchoolChatPageState extends State<SchoolChatPage> {
                 ChatInboxHeader(
                   split: split,
                   onAddFriend: widget.onAddFriend,
-                  pendingRequests: incoming,
+                  onCompose: widget.groups == null
+                      ? null
+                      : () => _createGroup(split),
                   onClose: widget.onClose,
                   onBlocked: moderation == null
                       ? null
                       : () => openBlockedPeople(context, moderation),
-                  onSearch: accepted.isEmpty
+                  onSearch: conversations.isEmpty
                       ? null
                       : (value) =>
                             setState(() => _query = value.trim().toLowerCase()),
                 ),
                 const Divider(),
                 Expanded(
-                  child: snapshot.hasError
+                  child: snapshot.hasError && conversations.isEmpty
                       ? _ConversationStatus(
-                          message: 'Could not load your friends.',
+                          message: 'Could not load conversations.',
                           onRetry: () => setState(
                             () => _requests = widget.friends.watchRequests(),
                           ),
                         )
-                      : snapshot.connectionState == ConnectionState.waiting
+                      : snapshot.connectionState == ConnectionState.waiting &&
+                            conversations.isEmpty
                       ? const Center(child: CircularProgressIndicator())
-                      : accepted.isEmpty
+                      : conversations.isEmpty
                       ? const _ConversationStatus(
-                          message: 'Your friends appear here after accepting a request.',
+                          message: 'Open Contact to start a conversation.',
                         )
                       : visible.isEmpty
                       ? const _ConversationStatus(
-                          message: 'No friends match your search.',
+                          message: 'No conversations match your search.',
                         )
                       : ListView.builder(
                           padding: const EdgeInsets.fromLTRB(9, 6, 9, 14),
                           itemCount: visible.length,
                           itemBuilder: (context, index) {
                             final friend = visible[index];
+                            final room = _rooms
+                                .where((room) => room.id == friend.id)
+                                .firstOrNull;
                             return _SchoolThreadRow(
                               key: ValueKey(friend.id),
                               chat: widget.chat,
                               name: friend.name,
                               peerId: friend.id,
-                              pinned: _pinned.contains(friend.id),
+                              pinned: _isPinned(friend.id),
+                              muted: _preferences[friend.id]?.muted ?? false,
                               selected: split && selected?.id == friend.id,
                               onPin: () => _togglePin(friend.id),
-                              onTap: () {
-                                if (split) {
-                                  setState(() => _selection = friend.id);
-                                  widget.onSelectConversation?.call(friend.id);
-                                } else {
-                                  openSchoolConversation(
-                                    context,
-                                    chat: widget.chat,
-                                    peerId: friend.id,
-                                    peerName: friend.name,
-                                    moderation: widget.moderation,
-                                  );
-                                }
-                              },
+                              onMute: widget.groups == null
+                                  ? null
+                                  : () => _toggleMute(friend.id),
+                              onRename: room != null && room.ownerId == uid
+                                  ? () => _rename(room)
+                                  : null,
+                              onTap: () =>
+                                  _open(friend.id, friend.name, split: split),
                             );
                           },
                         ),
@@ -232,15 +342,19 @@ class _SchoolThreadRow extends StatefulWidget {
     required this.name,
     required this.peerId,
     required this.pinned,
+    required this.muted,
     required this.selected,
     required this.onPin,
     required this.onTap,
+    this.onMute,
+    this.onRename,
   });
 
   final SchoolChatRepository chat;
   final String name, peerId;
-  final bool pinned, selected;
+  final bool pinned, muted, selected;
   final VoidCallback onPin, onTap;
+  final VoidCallback? onMute, onRename;
 
   @override
   State<_SchoolThreadRow> createState() => _SchoolThreadRowState();
@@ -264,11 +378,14 @@ class _SchoolThreadRowState extends State<_SchoolThreadRow> {
     stream: _latest,
     builder: (context, snapshot) {
       final message = snapshot.data;
+      final group = SchoolChatRoom.roomId(widget.peerId) != null;
       return ChatThreadRow(
         name: widget.name,
+        group: group,
         preview: message == null ? null : _messagePreview(message),
         time: message == null ? null : relativeTime(message.createdAt),
         pinned: widget.pinned,
+        muted: widget.muted,
         selected: widget.selected,
         onTap: widget.onTap,
         onActions: () => showChatActions(
@@ -279,6 +396,16 @@ class _SchoolThreadRowState extends State<_SchoolThreadRow> {
               icon: CupertinoIcons.pin,
               run: widget.onPin,
             ),
+            if (widget.onMute case final mute?)
+              (
+                label: widget.muted ? 'Unmute' : 'Mute',
+                icon: widget.muted
+                    ? CupertinoIcons.bell
+                    : CupertinoIcons.bell_slash,
+                run: mute,
+              ),
+            if (widget.onRename case final rename?)
+              (label: 'Rename group', icon: CupertinoIcons.pencil, run: rename),
           ],
         ),
       );
@@ -334,7 +461,7 @@ class _SchoolConversationPageState extends State<_SchoolConversationPage> {
   _beforeEdit;
   SchoolChatMessage? _reply, _editing;
   String? _photo, _enteringId;
-  bool _sending = false;
+  bool _sending = false, _pickingPhoto = false;
   bool _loadingEarlier = false;
   bool _hasEarlier = true;
 
@@ -365,7 +492,16 @@ class _SchoolConversationPageState extends State<_SchoolConversationPage> {
 
   bool get _composing =>
       _draft.value.isComposingRangeValid && !_draft.value.composing.isCollapsed;
-  bool get _blocked => widget.moderation?.isBlocked(widget.peerId) ?? false;
+  String? get _room => SchoolChatRoom.roomId(widget.peerId);
+  bool get _blocked =>
+      _room == null && (widget.moderation?.isBlocked(widget.peerId) ?? false);
+
+  String _sender(SchoolChatMessage message) =>
+      message.senderId == widget.chat.uid
+      ? 'You'
+      : _room == null
+      ? widget.peerName
+      : message.senderName ?? 'School member';
 
   void _startReply(SchoolChatMessage message) {
     if (_blocked || message.unsent || _sending) return;
@@ -406,10 +542,12 @@ class _SchoolConversationPageState extends State<_SchoolConversationPage> {
   }
 
   Future<void> _chooseAttachment() async {
+    if (_pickingPhoto) return;
+    _pickingPhoto = true;
     try {
-      final photo = await choosePhoto(
+      final photo = await chooseChatPhoto(
+        context,
         maxBytes: schoolChatPhotoLimit,
-        width: 600,
       );
       if (mounted && photo != null && _editing == null) {
         setState(() => _photo = photo);
@@ -421,6 +559,8 @@ class _SchoolConversationPageState extends State<_SchoolConversationPage> {
           error is ArgumentError ? error.message : 'Could not open this photo.',
         );
       }
+    } finally {
+      _pickingPhoto = false;
     }
   }
 
@@ -669,14 +809,27 @@ class _SchoolConversationPageState extends State<_SchoolConversationPage> {
                 showSchoolReport(
                   context,
                   moderation,
-                  SchoolReportTarget.message(
-                    widget.chat.uid,
-                    widget.peerId,
-                    message.id,
-                  ),
+                  _room == null
+                      ? SchoolReportTarget.message(
+                          widget.chat.uid,
+                          widget.peerId,
+                          message.id,
+                        )
+                      : SchoolReportTarget.groupMessage(_room!, message.id),
                 ),
               );
             },
+          ),
+        if (_room != null && !own && moderation != null && !message.unsent)
+          (
+            label: 'Block sender',
+            icon: CupertinoIcons.nosign,
+            run: () => confirmSchoolBlock(
+              context,
+              moderation,
+              message.senderId,
+              _sender(message),
+            ),
           ),
       ],
     );
@@ -692,17 +845,17 @@ class _SchoolConversationPageState extends State<_SchoolConversationPage> {
         name: widget.peerName,
         embedded: widget.embedded,
         actions: [
-          if (widget.moderation case final moderation?)
+          if (_room == null && widget.moderation != null)
             PopupMenuButton<String>(
               tooltip: 'Conversation actions',
               icon: const Icon(CupertinoIcons.ellipsis_circle),
               onSelected: (value) {
                 if (value == 'manage') {
-                  openBlockedPeople(context, moderation);
+                  openBlockedPeople(context, widget.moderation!);
                 } else {
                   confirmSchoolBlock(
                     context,
-                    moderation,
+                    widget.moderation!,
                     widget.peerId,
                     widget.peerName,
                   );
@@ -745,13 +898,18 @@ class _SchoolConversationPageState extends State<_SchoolConversationPage> {
                   ..._history,
                   for (final message in latest) message.id: message,
                 };
-                final messages = byId.values.toList()..sort(_compareMessages);
+                final allMessages = byId.values.toList()
+                  ..sort(_compareMessages);
+                bool visible(SchoolChatMessage message) =>
+                    _room == null ||
+                    widget.moderation?.isBlocked(message.senderId) != true;
+                final messages = allMessages.where(visible).toList();
                 final canLoadEarlier =
                     _hasEarlier && latest.length >= schoolChatMessagePageSize;
                 return Column(
                   children: [
                     Expanded(
-                      child: messages.isEmpty
+                      child: messages.isEmpty && !canLoadEarlier
                           ? const _ConversationStatus(
                               message: 'No messages yet.',
                             )
@@ -775,7 +933,7 @@ class _SchoolConversationPageState extends State<_SchoolConversationPage> {
                                     child: TextButton(
                                       onPressed: _loadingEarlier
                                           ? null
-                                          : () => _loadEarlier(messages),
+                                          : () => _loadEarlier(allMessages),
                                       child: Text(
                                         _loadingEarlier
                                             ? 'Loading earlier messages…'
@@ -797,7 +955,11 @@ class _SchoolConversationPageState extends State<_SchoolConversationPage> {
                                     later: position + 1 < messages.length
                                         ? messages[position + 1]
                                         : null,
-                                    quoted: byId[message.replyTo],
+                                    quoted: switch (byId[message.replyTo]) {
+                                      final target? when visible(target) =>
+                                        target,
+                                      _ => null,
+                                    },
                                   ),
                                 );
                               },
@@ -829,7 +991,7 @@ class _SchoolConversationPageState extends State<_SchoolConversationPage> {
     final theme = Theme.of(context);
     final own = message.senderId == widget.chat.uid;
     final reactions = message.reactions.values.toList(growable: false);
-    final showReactionsBelow = !usesMacChatLauncher && reactions.isNotEmpty;
+    final showReactionsBelow = !usesMacChatLayout && reactions.isNotEmpty;
     final joinsAbove = _grouped(earlier, message);
     final joinsBelow = _grouped(message, later);
     final time = message.createdAt.toLocal();
@@ -860,44 +1022,53 @@ class _SchoolConversationPageState extends State<_SchoolConversationPage> {
                   ),
                 ),
               ),
-            if (message.unsent)
+            if (_room != null && !own && !joinsAbove && !message.unsent)
               Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Text(
-                  'Message unsent',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    fontStyle: FontStyle.italic,
-                  ),
-                ),
-              )
-            else
-              ChatBubble(
-                own: own,
-                joinedAbove: joinsAbove,
-                joinedBelow: joinsBelow,
-                reactions: reactions,
-                quote: message.replyTo == null
-                    ? null
-                    : ChatQuote(
-                        name: quoted == null
-                            ? 'Reply'
-                            : quoted.senderId == widget.chat.uid
-                            ? 'You'
-                            : widget.peerName,
-                        text: quoted == null
-                            ? 'Earlier message'
-                            : _messagePreview(quoted),
-                      ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (message.photo case final photo?) ChatPhoto(data: photo),
-                    if (message.text.isNotEmpty)
-                      Text(message.text, style: chatMessageStyle(context, own)),
-                  ],
-                ),
+                padding: const EdgeInsets.fromLTRB(10, 6, 0, 3),
+                child: Text(_sender(message), style: theme.textTheme.bodySmall),
               ),
+            chatMessageChange(
+              context,
+              own: own,
+              unsent: message.unsent,
+              child: message.unsent
+                  ? Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Text(
+                        'Message unsent',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontStyle: FontStyle.italic,
+                        ),
+                      ),
+                    )
+                  : ChatBubble(
+                      own: own,
+                      joinedAbove: joinsAbove,
+                      joinedBelow: joinsBelow,
+                      reactions: reactions,
+                      quote: message.replyTo == null
+                          ? null
+                          : ChatQuote(
+                              name: quoted == null ? 'Reply' : _sender(quoted),
+                              text: quoted == null
+                                  ? 'Earlier message'
+                                  : _messagePreview(quoted),
+                            ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (message.photo case final photo?)
+                            ChatPhoto(data: photo),
+                          if (message.text.isNotEmpty)
+                            Text(
+                              message.text,
+                              style: chatMessageStyle(context, own),
+                            ),
+                        ],
+                      ),
+                    ),
+            ),
             if (!message.unsent &&
                 ((own && later == null) ||
                     showReactionsBelow ||
@@ -929,22 +1100,13 @@ class _SchoolConversationPageState extends State<_SchoolConversationPage> {
         ),
       ),
     );
-    return message.id == _enteringId && !MediaQuery.disableAnimationsOf(context)
-        ? TweenAnimationBuilder<double>(
-            tween: Tween(begin: 0, end: 1),
-            duration: const Duration(milliseconds: 210),
-            curve: Curves.easeOutCubic,
+    return message.id == _enteringId
+        ? chatSendMotion(
+            context,
+            row,
             onEnd: () {
               if (_enteringId == message.id) _enteringId = null;
             },
-            builder: (context, value, child) => Opacity(
-              opacity: .55 + .45 * value,
-              child: Transform.translate(
-                offset: Offset(0, (1 - value) * 9),
-                child: child,
-              ),
-            ),
-            child: row,
           )
         : row;
   }
@@ -967,7 +1129,7 @@ class _SchoolConversationPageState extends State<_SchoolConversationPage> {
                   () => setState(_finishEdit),
                 ),
                 (null, final reply?) => _composerContext(
-                  'Replying to ${reply.senderId == widget.chat.uid ? 'you' : widget.peerName}',
+                  'Replying to ${_sender(reply)}',
                   _messagePreview(reply),
                   () => setState(() => _reply = null),
                 ),

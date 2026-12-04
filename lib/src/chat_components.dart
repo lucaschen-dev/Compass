@@ -10,7 +10,7 @@ import 'chat_message_rules.dart';
 
 const chatSplitWidth = 650.0;
 const macChatAccent = Color(0xff2166bd);
-bool get usesMacChatLauncher =>
+bool get usesMacChatLayout =>
     !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
 
 class ChatWorkspace extends StatelessWidget {
@@ -18,13 +18,11 @@ class ChatWorkspace extends StatelessWidget {
     super.key,
     required this.inbox,
     this.detail,
-    this.navigation,
     this.insetTitleBar = false,
   });
 
   final Widget Function(BuildContext, bool split) inbox;
   final Widget? detail;
-  final Widget? navigation;
   final bool insetTitleBar;
 
   @override
@@ -48,29 +46,21 @@ class ChatWorkspace extends StatelessWidget {
         children: [
           SizedBox(
             width: (size.maxWidth * .33).clamp(252, 328),
-            child: ColoredBox(
-              color: sidebarColor,
-              child: Column(
-                children: [
-                  Expanded(child: list),
-                  ?navigation,
-                ],
-              ),
-            ),
+            child: ColoredBox(color: sidebarColor, child: list),
           ),
           VerticalDivider(width: 1, color: colors.outlineVariant),
           Expanded(
             child: AnimatedSwitcher(
               duration: MediaQuery.disableAnimationsOf(context)
                   ? Duration.zero
-                  : Duration(milliseconds: usesMacChatLauncher ? 130 : 170),
+                  : Duration(milliseconds: usesMacChatLayout ? 130 : 170),
               transitionBuilder: (child, animation) => FadeTransition(
-                opacity: usesMacChatLauncher
+                opacity: usesMacChatLayout
                     ? Tween<double>(begin: .82, end: 1).animate(animation)
                     : animation,
                 child: child,
               ),
-              layoutBuilder: (current, previous) => usesMacChatLauncher
+              layoutBuilder: (current, previous) => usesMacChatLayout
                   ? current ?? const SizedBox.expand()
                   : Stack(
                       fit: StackFit.expand,
@@ -117,7 +107,6 @@ class ChatInboxHeader extends StatelessWidget {
     this.onCompose,
     this.onBlocked,
     this.onClose,
-    this.pendingRequests = 0,
     this.filter = 'All',
     this.onFilter,
   });
@@ -126,7 +115,6 @@ class ChatInboxHeader extends StatelessWidget {
   final VoidCallback onAddFriend;
   final ValueChanged<String>? onSearch;
   final VoidCallback? onCompose, onBlocked, onClose;
-  final int pendingRequests;
   final String filter;
   final ValueChanged<String>? onFilter;
 
@@ -134,19 +122,18 @@ class ChatInboxHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final mac = usesMacChatLauncher && split;
+    final mac = usesMacChatLayout && split;
     final toolbarButton = mac
         ? IconButton.styleFrom(
             minimumSize: const Size.square(34),
             padding: const EdgeInsets.all(4),
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           )
-        : null;
-    final addFriend = Badge.count(
-      count: pendingRequests,
-      isLabelVisible: pendingRequests > 0,
-      child: Icon(CupertinoIcons.person_add, size: mac ? 17 : 20),
-    );
+        : IconButton.styleFrom(
+            minimumSize: const Size.square(44),
+            padding: const EdgeInsets.all(8),
+          );
+    final contacts = Icon(CupertinoIcons.person_2, size: mac ? 17 : 20);
     return Padding(
       padding: EdgeInsets.fromLTRB(
         split ? 14 : 16,
@@ -178,18 +165,18 @@ class ChatInboxHeader extends StatelessWidget {
                   ),
                 ),
               ),
-              if (split)
+              if (split || MediaQuery.sizeOf(context).width < 430)
                 IconButton(
-                  tooltip: 'Add friend',
+                  tooltip: 'Contact',
                   onPressed: onAddFriend,
                   style: toolbarButton,
-                  icon: addFriend,
+                  icon: contacts,
                 )
               else
                 TextButton.icon(
                   onPressed: onAddFriend,
-                  icon: addFriend,
-                  label: const Text('Add friend'),
+                  icon: contacts,
+                  label: const Text('Contact'),
                 ),
               if (onBlocked != null)
                 IconButton(
@@ -283,6 +270,54 @@ class ChatInboxHeader extends StatelessWidget {
   }
 }
 
+Widget chatMessageChange(
+  BuildContext context, {
+  required bool own,
+  required bool unsent,
+  required Widget child,
+}) => AnimatedSwitcher(
+  duration: MediaQuery.disableAnimationsOf(context)
+      ? Duration.zero
+      : const Duration(milliseconds: 190),
+  switchInCurve: Curves.easeOutCubic,
+  switchOutCurve: Curves.easeInCubic,
+  transitionBuilder: (child, animation) => FadeTransition(
+    opacity: animation,
+    child: ScaleTransition(
+      alignment: own ? Alignment.centerRight : Alignment.centerLeft,
+      scale: Tween(begin: .88, end: 1.0).animate(animation),
+      child: child,
+    ),
+  ),
+  layoutBuilder: (current, previous) => Stack(
+    alignment: own ? Alignment.centerRight : Alignment.centerLeft,
+    children: [...previous, ?current],
+  ),
+  child: KeyedSubtree(key: ValueKey(unsent), child: child),
+);
+
+Widget chatSendMotion(
+  BuildContext context,
+  Widget child, {
+  required VoidCallback onEnd,
+}) => MediaQuery.disableAnimationsOf(context)
+    ? child
+    : TweenAnimationBuilder<double>(
+        tween: Tween(begin: 0, end: 1),
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOutCubic,
+        onEnd: onEnd,
+        child: child,
+        builder: (context, value, child) => Transform.translate(
+          offset: Offset((1 - value) * 8, (1 - value) * 17),
+          child: Transform.scale(
+            scale: .94 + .06 * value,
+            alignment: Alignment.bottomRight,
+            child: Opacity(opacity: .34 + .66 * value, child: child),
+          ),
+        ),
+      );
+
 class ChatThreadRow extends StatelessWidget {
   const ChatThreadRow({
     super.key,
@@ -295,12 +330,13 @@ class ChatThreadRow extends StatelessWidget {
     this.unread = false,
     this.pinned = false,
     this.muted = false,
+    this.group = false,
   });
 
   final String name;
   final String? preview;
   final String? time;
-  final bool selected, unread, pinned, muted;
+  final bool selected, unread, pinned, muted, group;
   final VoidCallback onTap;
   final VoidCallback? onActions;
 
@@ -308,7 +344,7 @@ class ChatThreadRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final mac = usesMacChatLauncher;
+    final mac = usesMacChatLayout;
     final onHighlight = mac && selected;
     final headline = onHighlight ? Colors.white : colors.onSurface;
     final secondary = onHighlight
@@ -334,16 +370,28 @@ class ChatThreadRow extends StatelessWidget {
               vertical: mac ? 3 : 7,
             ),
             horizontalTitleGap: mac ? 9 : 11,
-            leading: StudentAvatar(
-              name: name,
-              radius: mac ? 16 : 19,
-              backgroundColor: selected
-                  ? colors.surface
-                  : Color.alphaBlend(
-                      colors.primary.withValues(alpha: .11),
-                      colors.surface,
+            leading: group
+                ? CircleAvatar(
+                    radius: mac ? 16 : 19,
+                    backgroundColor: selected
+                        ? colors.surface
+                        : colors.primaryContainer,
+                    child: Icon(
+                      CupertinoIcons.person_2_fill,
+                      color: colors.primary,
+                      size: mac ? 16 : 18,
                     ),
-            ),
+                  )
+                : StudentAvatar(
+                    name: name,
+                    radius: mac ? 16 : 19,
+                    backgroundColor: selected
+                        ? colors.surface
+                        : Color.alphaBlend(
+                            colors.primary.withValues(alpha: .11),
+                            colors.surface,
+                          ),
+                  ),
             title: Row(
               children: [
                 Expanded(
@@ -445,7 +493,7 @@ AppBar chatAppBar(
 }) => AppBar(
   automaticallyImplyLeading: !embedded,
   centerTitle: false,
-  toolbarHeight: usesMacChatLauncher ? 44 : (embedded ? 52 : 56),
+  toolbarHeight: usesMacChatLayout ? 44 : (embedded ? 52 : 56),
   backgroundColor: chatCanvasColor(context),
   titleSpacing: embedded ? 18 : 0,
   title: GestureDetector(
@@ -453,12 +501,12 @@ AppBar chatAppBar(
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        StudentAvatar(name: name, radius: usesMacChatLauncher ? 13 : 15),
+        StudentAvatar(name: name, radius: usesMacChatLayout ? 13 : 15),
         const SizedBox(width: 9),
         Flexible(
           child: Text(
             name,
-            style: usesMacChatLauncher
+            style: usesMacChatLayout
                 ? _macChatText(
                     Theme.of(context).textTheme.titleMedium,
                     weight: 560,
@@ -479,7 +527,7 @@ AppBar chatAppBar(
 );
 
 Color? chatCanvasColor(BuildContext context) {
-  if (!usesMacChatLauncher) return null;
+  if (!usesMacChatLayout) return null;
   return Theme.of(context).brightness == Brightness.dark
       ? const Color(0xff191a1e)
       : const Color(0xfffcfcfd);
@@ -521,7 +569,7 @@ class ChatInputBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final mac = usesMacChatLauncher;
+    final mac = usesMacChatLayout;
     final motion = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
         : const Duration(milliseconds: 130);
@@ -529,7 +577,7 @@ class ChatInputBar extends StatelessWidget {
       children: [
         if (!editing) ...[
           IconButton.filledTonal(
-            tooltip: 'Attach photo',
+            tooltip: 'Add attachment',
             style: IconButton.styleFrom(
               backgroundColor: colors.surfaceContainerLow,
               foregroundColor: colors.onSurface,
@@ -675,7 +723,7 @@ class ChatBubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final mac = usesMacChatLauncher;
+    final mac = usesMacChatLayout;
     final large = Radius.circular(mac ? 16 : 19);
     const small = Radius.circular(6);
     final hasReactionBadge = mac && reactions.isNotEmpty;
@@ -819,7 +867,7 @@ class _BubbleTail extends CustomPainter {
 
 TextStyle? chatMessageStyle(BuildContext context, bool own) {
   final body = Theme.of(context).textTheme.bodyLarge;
-  if (!usesMacChatLauncher) return body;
+  if (!usesMacChatLayout) return body;
   return _macChatText(body)?.copyWith(color: own ? Colors.white : null);
 }
 
@@ -839,7 +887,7 @@ class ChatQuote extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final mac = usesMacChatLauncher;
+    final mac = usesMacChatLayout;
     final quoteText = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -896,7 +944,7 @@ Widget chatComposerContext({
     onPressed: onClose,
     icon: const Icon(CupertinoIcons.xmark_circle, size: 19),
   );
-  if (!usesMacChatLauncher) {
+  if (!usesMacChatLayout) {
     return Row(
       children: [
         Expanded(

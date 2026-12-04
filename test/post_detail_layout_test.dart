@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:compass_flutter/src/app_ui.dart';
+import 'package:compass_flutter/src/app_ui.dart' show StudentAvatar;
 import 'package:compass_flutter/src/campus_photos_page.dart';
 import 'package:compass_flutter/src/community_feed.dart';
 import 'package:compass_flutter/src/community_models.dart';
@@ -62,7 +62,15 @@ void main() {
       final photoRect = tester.getRect(find.byType(GalleryPostPhotos));
       final field = tester.getRect(find.byType(TextField));
       final avatar = tester.getRect(find.byType(StudentAvatar));
-      final time = tester.getRect(find.text(relativeTime(post.at)));
+      final postHeader = find
+          .ancestor(of: find.byType(StudentAvatar), matching: find.byType(Row))
+          .first;
+      final time = tester.getRect(
+        find.descendant(
+          of: postHeader,
+          matching: find.textContaining(RegExp(r'^\d+ (min|hr|d)$')),
+        ),
+      );
       final menu = tester.getRect(find.byTooltip('Post actions'));
       for (final label in ['Around campus', 'Comments', 'I like this photo.']) {
         expect(tester.getTopLeft(find.text(label)).dx, photoRect.left);

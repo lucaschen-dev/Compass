@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import 'chat_message_rules.dart';
+import 'data/school_post_categories.dart';
 import 'data/school_moderation.dart';
 import 'local_accounts.dart';
 import 'school_demo.dart';
@@ -113,6 +114,7 @@ class CommunityPost {
     required this.subtag,
     required this.at,
     this.authorName,
+    this.categoryId,
     this.anonymous = false,
     this.priority = 'Normal',
     this.askedPerson,
@@ -125,7 +127,7 @@ class CommunityPost {
   final PostCategory category;
   final DateTime at;
   final bool anonymous;
-  final String? askedPerson, authorName;
+  final String? askedPerson, authorName, categoryId;
   final List<String> photos;
   final bool sharedGalleryMedia;
   final List<PostReply> replies;
@@ -141,6 +143,7 @@ class CommunityPost {
         title: title,
         body: body,
         category: category,
+        categoryId: categoryId,
         subtag: subtag,
         at: at,
         anonymous: anonymous ?? this.anonymous,
@@ -159,6 +162,7 @@ class CommunityPost {
     'title': title,
     'body': body,
     'category': category.name,
+    if (categoryId != null) 'categoryId': categoryId,
     'subtag': subtag,
     'at': at.toIso8601String(),
     'anonymous': anonymous,
@@ -176,6 +180,7 @@ class CommunityPost {
     title: j['title'] as String,
     body: j['body'] as String,
     category: PostCategory.values.byName(j['category'] as String),
+    categoryId: j['categoryId'] as String?,
     subtag: j['subtag'] as String? ?? '',
     at: DateTime.parse(j['at'] as String),
     anonymous: j['anonymous'] == true,
@@ -275,13 +280,16 @@ class ChatThread {
     this.pinned = false,
     this.left = false,
     this.draft = '',
+    this.ownerId,
   });
   final String id, name, draft;
+  final String? ownerId;
   final List<String> members;
   final List<ChatMessage> messages;
   final bool group, archived, muted, pinned, left;
   final int unread;
   ChatThread copyWith({
+    String? name,
     List<ChatMessage>? messages,
     int? unread,
     bool? archived,
@@ -291,7 +299,7 @@ class ChatThread {
     String? draft,
   }) => ChatThread(
     id: id,
-    name: name,
+    name: name ?? this.name,
     members: members,
     messages: messages ?? this.messages,
     group: group,
@@ -301,6 +309,7 @@ class ChatThread {
     pinned: pinned ?? this.pinned,
     left: left ?? this.left,
     draft: draft ?? this.draft,
+    ownerId: ownerId,
   );
   Map<String, Object?> toJson() => {
     'id': id,
@@ -314,6 +323,7 @@ class ChatThread {
     'pinned': pinned,
     'left': left,
     'draft': draft,
+    'ownerId': ?ownerId,
   };
   factory ChatThread.fromJson(Map<String, dynamic> j) => ChatThread(
     id: j['id'] as String,
@@ -329,6 +339,11 @@ class ChatThread {
     pinned: j['pinned'] == true,
     left: j['left'] == true,
     draft: j['draft'] as String? ?? '',
+    ownerId:
+        j['ownerId'] as String? ??
+        (j['group'] == true && (j['id'] as String).startsWith('group-')
+            ? 'me'
+            : null),
   );
 }
 
@@ -397,6 +412,34 @@ class CommunityController extends ChangeNotifier {
     _moderation = next;
     _moderation?.addListener(notifyListeners);
     notifyListeners();
+  }
+
+  List<SchoolPostCategory> _postCategories = const [];
+
+  List<SchoolPostCategory> get postCategories => _postCategories;
+
+  set postCategories(List<SchoolPostCategory> value) {
+    if (_disposed) return;
+    _postCategories = List.unmodifiable(value);
+    notifyListeners();
+  }
+
+  String? schoolCategoryFor(CommunityPost post) {
+    if (post.categoryId != null || school.isRegistered) return post.categoryId;
+    if (post.id == '${school.id}-badminton') return 'after-school';
+    if (post.id == '${school.id}-question' ||
+        post.id.startsWith('${school.id}-notice-')) {
+      return 'campus-life';
+    }
+    return null;
+  }
+
+  String? postCategoryName(CommunityPost post) {
+    final id = schoolCategoryFor(post);
+    return _postCategories
+        .where((category) => category.id == id)
+        .firstOrNull
+        ?.name;
   }
 
   bool hidesAuthor(String uid) => _moderation?.isBlocked(uid) ?? false;

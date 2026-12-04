@@ -1,4 +1,4 @@
-import 'package:flutter/services.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 
 import 'app_ui.dart';
@@ -23,8 +23,6 @@ Future<void> openSchoolPeopleDirectory(
   ),
 );
 
-enum _FriendView { people, requests, friends }
-
 class SchoolPeopleDirectory extends StatefulWidget {
   const SchoolPeopleDirectory({
     super.key,
@@ -44,467 +42,227 @@ class SchoolPeopleDirectory extends StatefulWidget {
 }
 
 class _SchoolPeopleDirectoryState extends State<SchoolPeopleDirectory> {
-  late Stream<List<SchoolDirectoryMember>> _directory;
-  late Stream<List<SchoolFriendRequest>> _requests;
-  final _working = <String>{};
-  final _nameSearch = TextEditingController();
-  _FriendView _view = _FriendView.people;
+  late var _directory = widget.repository.watchDirectory();
+
+  @override
+  void didUpdateWidget(covariant SchoolPeopleDirectory oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.repository != widget.repository) {
+      _directory = widget.repository.watchDirectory();
+    }
+  }
+
+  Future<void> _open(SchoolDirectoryMember person) async {
+    await widget.repository.startConversation(person.uid);
+    if (mounted) widget.onOpenChat?.call(context, person.uid, person.name);
+  }
+
+  Future<void> _visibility(bool listed) => appSave(
+    context,
+    listed ? widget.repository.hideProfile : widget.repository.publishProfile,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final moderation = widget.moderation;
+    return ListenableBuilder(
+      listenable: Listenable.merge([moderation]),
+      builder: (context, _) => ContactPage(
+        schoolName: widget.schoolName,
+        directory: _directory,
+        self: widget.repository.uid,
+        onRetry: () =>
+            setState(() => _directory = widget.repository.watchDirectory()),
+        onMessage: _open,
+        onVisibility: _visibility,
+        isBlocked: moderation?.isBlocked,
+        onBlocked: moderation == null
+            ? null
+            : () => openBlockedPeople(context, moderation),
+      ),
+    );
+  }
+}
+
+enum _ContactGroup { faculty, student }
+
+class ContactPage extends StatefulWidget {
+  const ContactPage({
+    super.key,
+    required this.schoolName,
+    required this.directory,
+    required this.onMessage,
+    this.self,
+    this.onRetry,
+    this.isBlocked,
+    this.onBlocked,
+    this.onVisibility,
+  });
+
+  final String schoolName;
+  final Stream<List<SchoolDirectoryMember>> directory;
+  final Future<void> Function(SchoolDirectoryMember) onMessage;
+  final String? self;
+  final VoidCallback? onRetry, onBlocked;
+  final bool Function(String)? isBlocked;
+  final Future<void> Function(bool listed)? onVisibility;
+
+  @override
+  State<ContactPage> createState() => _ContactPageState();
+}
+
+class _ContactPageState extends State<ContactPage> {
+  _ContactGroup _group = _ContactGroup.student;
   String _query = '';
+  String? _opening;
+  bool _saving = false;
 
-  @override
-  void initState() {
-    super.initState();
-    _listen();
-  }
-
-  void _listen() {
-    _directory = widget.repository.watchDirectory();
-    _requests = widget.repository.watchRequests();
-  }
-
-  @override
-  void dispose() {
-    _nameSearch.dispose();
-    super.dispose();
-  }
-
-  Future<void> _save(
-    String uid,
-    Future<void> Function() action,
-    String errorMessage,
-  ) async {
-    if (_working.contains(uid)) return;
-    setState(() => _working.add(uid));
+  Future<void> _open(SchoolDirectoryMember person) async {
+    if (_opening != null) return;
+    setState(() => _opening = person.uid);
     try {
-      await action();
+      await widget.onMessage(person);
     } on FriendActionException catch (error) {
       if (mounted) showAppError(context, error.message);
     } catch (_) {
-      if (mounted) showAppError(context, errorMessage);
+      if (mounted) showAppError(context, 'Could not open this conversation.');
     } finally {
-      if (mounted) setState(() => _working.remove(uid));
+      if (mounted) setState(() => _opening = null);
     }
   }
 
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Friends')),
-    body: StreamBuilder<List<SchoolDirectoryMember>>(
-      stream: _directory,
-      builder: (context, directory) => StreamBuilder<List<SchoolFriendRequest>>(
-        stream: _requests,
-        builder: (context, requests) {
-          if (directory.hasError || requests.hasError) {
-            return ContentColumn(
-              children: [
-                const Text('Could not load friends. Check your connection.'),
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: TextButton(
-                    onPressed: () => setState(_listen),
-                    child: const Text('Try again'),
-                  ),
-                ),
-              ],
-            );
-          }
-          if (directory.connectionState == ConnectionState.waiting ||
-              requests.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          return ListenableBuilder(
-            listenable: Listenable.merge([widget.moderation]),
-            builder: (context, _) =>
-                _content(directory.data ?? [], requests.data ?? []),
-          );
-        },
-      ),
-    ),
-  );
-
-  Widget _content(
-    List<SchoolDirectoryMember> members,
-    List<SchoolFriendRequest> requests,
-  ) {
-    final uid = widget.repository.uid;
-    final moderation = widget.moderation;
-    final people = {
-      for (final member in members)
-        if (moderation?.isBlocked(member.uid) != true) member.uid: member.name,
-    };
-    final byPerson = {
-      for (final request in requests)
-        if (moderation?.isBlocked(request.otherUid(uid)) != true)
-          request.otherUid(uid): request,
-    };
-    String nameOf(String user) {
-      final name = people[user] ?? byPerson[user]?.otherName(uid);
-      if (name != null) return name;
-      final suffix = user.length > 6 ? user.substring(user.length - 6) : user;
-      return 'School member · $suffix';
-    }
-
-    int compareNames(String a, String b) =>
-        nameOf(a).toLowerCase().compareTo(nameOf(b).toLowerCase());
-
-    final matches =
-        people.keys
-            .where(
-              (user) =>
-                  user != uid && nameOf(user).toLowerCase().contains(_query),
-            )
-            .toList()
-          ..sort(compareNames);
-    final pending =
-        byPerson.keys
-            .where(
-              (user) => byPerson[user]!.status == FriendRequestStatus.pending,
-            )
-            .toList()
-          ..sort(compareNames);
-    final incoming = pending.where((user) => byPerson[user]!.isIncoming(uid));
-    final outgoing = pending.where((user) => !byPerson[user]!.isIncoming(uid));
-    final friends =
-        byPerson.keys
-            .where(
-              (user) => byPerson[user]!.status == FriendRequestStatus.accepted,
-            )
-            .toList()
-          ..sort(compareNames);
-
-    final children = <Widget>[
-      Wrap(
-        spacing: 8,
-        runSpacing: 4,
-        children: [
-          _viewChip(_FriendView.people, 'People'),
-          _viewChip(
-            _FriendView.requests,
-            incoming.isEmpty ? 'Requests' : 'Requests (${incoming.length})',
-          ),
-          _viewChip(_FriendView.friends, 'Friends'),
-        ],
-      ),
-      const SizedBox(height: 16),
-      if (_view == _FriendView.people) ...[
-        _peopleControls(listed: people.containsKey(uid)),
-        TextField(
-          decoration: const InputDecoration(
-            hintText: 'Search by name',
-            prefixIcon: Icon(Icons.search_rounded),
-          ),
-          onChanged: (query) =>
-              setState(() => _query = query.trim().toLowerCase()),
-          controller: _nameSearch,
-        ),
-        const SizedBox(height: 12),
-        if (matches.isEmpty)
-          _empty(
-            _query.isEmpty
-                ? 'No other school members are listed yet.'
-                : 'No one matches your search.',
-          ),
-        for (final user in matches)
-          _PersonRow(
-            name: nameOf(user),
-            trailing: _peopleAction(user, byPerson[user]),
-          ),
-      ],
-      if (_view == _FriendView.requests) ...[
-        if (pending.isEmpty) _empty('No pending requests.'),
-        if (incoming.isNotEmpty) ...[
-          _section('Received'),
-          for (final user in incoming)
-            _PersonRow(
-              name: nameOf(user),
-              actions: [
-                FilledButton(
-                  onPressed: _working.contains(user)
-                      ? null
-                      : () => _respond(user, accept: true),
-                  child: const Text('Accept'),
-                ),
-                TextButton(
-                  onPressed: _working.contains(user)
-                      ? null
-                      : () => _respond(user, accept: false),
-                  child: const Text('Decline'),
-                ),
-                if (moderation != null)
-                  TextButton(
-                    onPressed: () => confirmSchoolBlock(
-                      context,
-                      moderation,
-                      user,
-                      nameOf(user),
-                    ),
-                    child: const Text('Block person'),
-                  ),
-              ],
-            ),
-        ],
-        if (outgoing.isNotEmpty) ...[
-          _section('Sent'),
-          for (final user in outgoing)
-            _PersonRow(
-              name: nameOf(user),
-              subtitle: 'Waiting for acceptance',
-              trailing: TextButton(
-                onPressed: _working.contains(user)
-                    ? null
-                    : () => _save(
-                        user,
-                        () => widget.repository.cancelRequest(user),
-                        'Could not cancel this request. Please try again.',
-                      ),
-                child: const Text('Cancel'),
-              ),
-            ),
-        ],
-      ],
-      if (_view == _FriendView.friends) ...[
-        if (friends.isEmpty) _empty('Accepted requests appear here.'),
-        for (final user in friends)
-          _PersonRow(
-            name: nameOf(user),
-            trailing: _chatButton(user, nameOf(user)),
-            onTap: widget.onOpenChat == null
-                ? null
-                : () => widget.onOpenChat!(context, user, nameOf(user)),
-          ),
-      ],
-    ];
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 640),
-        child: ListView(
-          key: ValueKey(_view),
-          padding: const EdgeInsets.fromLTRB(24, 22, 24, 32),
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          children: children,
-        ),
-      ),
-    );
-  }
-
-  Widget _viewChip(_FriendView view, String label) => ChoiceChip(
-    label: Text(label),
-    selected: _view == view,
-    onSelected: (_) => _select(view),
-  );
-
-  void _select(_FriendView view) {
-    FocusScope.of(context).unfocus();
-    setState(() => _view = view);
-  }
-
-  Widget _peopleControls({required bool listed}) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Text('Find people at ${widget.schoolName}.'),
-      Wrap(
-        spacing: 8,
-        children: [
-          TextButton.icon(
-            onPressed: _addByCode,
-            icon: const Icon(Icons.person_add_outlined, size: 18),
-            label: const Text('Add by code'),
-          ),
-          TextButton.icon(
-            onPressed: _showMyCode,
-            icon: const Icon(Icons.badge_outlined, size: 18),
-            label: const Text('My Compass code'),
-          ),
-        ],
-      ),
-      SwitchListTile(
-        value: listed,
-        contentPadding: EdgeInsets.zero,
-        title: Text('Show my name in ${widget.schoolName} directory'),
-        onChanged: _working.contains(widget.repository.uid)
-            ? null
-            : (publish) => _save(
-                widget.repository.uid,
-                publish
-                    ? widget.repository.publishProfile
-                    : widget.repository.hideProfile,
-                'Could not update directory visibility. Please try again.',
-              ),
-      ),
-      const SizedBox(height: 12),
-    ],
-  );
-
-  Future<void> _showMyCode() async {
-    final code = widget.repository.myCode;
-    final copy = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('My Compass code'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Share with someone at ${widget.schoolName}.'),
-            const SizedBox(height: 12),
-            SelectableText(code),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Close'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Copy code'),
-          ),
-        ],
-      ),
-    );
-    if (!mounted || copy != true) return;
+  Future<void> _visibility(bool listed) async {
+    setState(() => _saving = true);
     try {
-      await Clipboard.setData(ClipboardData(text: code));
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('Compass code copied.')));
-      }
-    } catch (_) {
-      if (mounted) showAppError(context, 'Could not copy your Compass code.');
+      await widget.onVisibility!(listed);
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
   }
-
-  Future<void> _addByCode() async {
-    var code = '';
-    final recipientUid = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, saveDialog) => AlertDialog(
-          title: const Text('Add by code'),
-          content: TextField(
-            autofocus: true,
-            autocorrect: false,
-            enableSuggestions: false,
-            decoration: InputDecoration(
-              labelText: 'Compass code',
-              errorText: code == widget.repository.myCode
-                  ? 'Enter their code.'
-                  : null,
-            ),
-            onChanged: (value) => saveDialog(() => code = value.trim()),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: code.isEmpty || code == widget.repository.myCode
-                  ? null
-                  : () => Navigator.pop(dialogContext, code),
-              child: const Text('Send request'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (!mounted || recipientUid == null) return;
-    await _save(recipientUid, () async {
-      await widget.repository.sendRequest(recipientUid);
-      if (mounted) _select(_FriendView.requests);
-    }, 'Could not send a request. Check the code and school, then try again.');
-  }
-
-  Widget _section(String title) => Padding(
-    padding: const EdgeInsets.only(top: 10, bottom: 4),
-    child: Text(title, style: Theme.of(context).textTheme.titleMedium),
-  );
-
-  Widget _empty(String text) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 18),
-    child: Text(text),
-  );
-
-  Widget _peopleAction(String uid, SchoolFriendRequest? request) {
-    switch (request?.status) {
-      case FriendRequestStatus.accepted:
-        return const Text('Friend');
-      case FriendRequestStatus.pending:
-        return TextButton(
-          onPressed: () => _select(_FriendView.requests),
-          child: Text(
-            request!.isIncoming(widget.repository.uid)
-                ? 'View request'
-                : 'Requested',
-          ),
-        );
-      case FriendRequestStatus.declined:
-        return const Text('Request closed');
-      case FriendRequestStatus.canceled:
-      case null:
-        return TextButton(
-          onPressed: _working.contains(uid)
-              ? null
-              : () => _save(
-                  uid,
-                  () => widget.repository.sendRequest(uid),
-                  'Could not send a friend request. Please try again.',
-                ),
-          child: Text(_working.contains(uid) ? 'Sending…' : 'Send request'),
-        );
-    }
-  }
-
-  Widget? _chatButton(String uid, String name) {
-    final open = widget.onOpenChat;
-    if (open == null) return null;
-    return IconButton(
-      tooltip: 'Message $name',
-      icon: const Icon(Icons.chat_bubble_outline),
-      onPressed: () => open(context, uid, name),
-    );
-  }
-
-  Future<void> _respond(String uid, {required bool accept}) => _save(
-    uid,
-    () => widget.repository.respondToRequest(uid, accept: accept),
-    'Could not update this request. Please try again.',
-  );
-}
-
-class _PersonRow extends StatelessWidget {
-  const _PersonRow({
-    required this.name,
-    this.subtitle,
-    this.trailing,
-    this.actions = const [],
-    this.onTap,
-  });
-
-  final String name;
-  final String? subtitle;
-  final Widget? trailing;
-  final List<Widget> actions;
-  final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      ListTile(
-        contentPadding: EdgeInsets.zero,
-        leading: StudentAvatar(name: name, radius: 19),
-        title: Text(name, maxLines: 2, overflow: TextOverflow.ellipsis),
-        subtitle: subtitle == null ? null : Text(subtitle!),
-        trailing: trailing,
-        onTap: onTap,
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Contact'),
+        actions: [
+          if (widget.onBlocked case final onBlocked?)
+            IconButton(
+              tooltip: 'Blocked people',
+              icon: const Icon(CupertinoIcons.nosign, size: 19),
+              onPressed: onBlocked,
+            ),
+        ],
       ),
-      if (actions.isNotEmpty)
-        Padding(
-          padding: const EdgeInsetsDirectional.only(start: 54, bottom: 8),
-          child: Wrap(spacing: 8, runSpacing: 4, children: actions),
-        ),
-    ],
-  );
+      body: ContentColumn(
+        maxWidth: 640,
+        children: [
+          Text(widget.schoolName, style: theme.textTheme.titleMedium),
+          const SizedBox(height: 14),
+          TextField(
+            decoration: compassSearchDecoration(context, 'Search contacts'),
+            onChanged: (value) =>
+                setState(() => _query = value.trim().toLowerCase()),
+          ),
+          const SizedBox(height: 12),
+          SegmentedButton<_ContactGroup>(
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment(
+                value: _ContactGroup.faculty,
+                label: Text('Faculty'),
+              ),
+              ButtonSegment(
+                value: _ContactGroup.student,
+                label: Text('Student'),
+              ),
+            ],
+            selected: {_group},
+            onSelectionChanged: (selection) =>
+                setState(() => _group = selection.single),
+          ),
+          const SizedBox(height: 18),
+          StreamBuilder<List<SchoolDirectoryMember>>(
+            stream: widget.directory,
+            builder: (context, snapshot) {
+              if (snapshot.hasError) {
+                return Column(
+                  children: [
+                    const Text('Could not load Contact.'),
+                    if (widget.onRetry case final retry?)
+                      TextButton(
+                        onPressed: retry,
+                        child: const Text('Try again'),
+                      ),
+                  ],
+                );
+              }
+              if (!snapshot.hasData) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              final directory = snapshot.requireData;
+              final visible = directory.where(
+                (person) =>
+                    person.uid != widget.self &&
+                    person.isFaculty == (_group == _ContactGroup.faculty) &&
+                    widget.isBlocked?.call(person.uid) != true &&
+                    person.name.toLowerCase().contains(_query),
+              );
+              final listed = directory.any(
+                (person) => person.uid == widget.self,
+              );
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (visible.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 20),
+                      child: Text(
+                        _query.isEmpty
+                            ? 'No contacts listed.'
+                            : 'No matching contacts.',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  for (final person in visible)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: StudentAvatar(name: person.name, radius: 19),
+                      title: Text(person.name),
+                      onTap: _opening == null ? () => _open(person) : null,
+                      trailing: _opening == person.uid
+                          ? const SizedBox.square(
+                              dimension: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : IconButton(
+                              tooltip: 'Message ${person.name}',
+                              icon: const Icon(CupertinoIcons.chat_bubble),
+                              onPressed: _opening == null
+                                  ? () => _open(person)
+                                  : null,
+                            ),
+                    ),
+                  if (widget.onVisibility != null) ...[
+                    const Divider(),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Show me in Contact'),
+                      subtitle: const Text('Share your name with your school.'),
+                      value: listed,
+                      onChanged: _saving ? null : (_) => _visibility(listed),
+                    ),
+                  ],
+                ],
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
 }

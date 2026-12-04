@@ -8,7 +8,6 @@ import 'package:compass_flutter/src/community_models.dart';
 import 'package:compass_flutter/src/data/sync_codec.dart';
 import 'package:compass_flutter/src/local_accounts.dart';
 import 'package:compass_flutter/src/preview_theme.dart';
-import 'package:compass_flutter/src/recommendations.dart';
 import 'package:compass_flutter/src/school_demo.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -144,8 +143,8 @@ void main() {
           home: Scaffold(
             body: CommunityFeed(
               community: c,
-              preferences: StudentPreferences(),
-              onSavePreferences: (_) async {},
+              onOpenCalendar: () {},
+              onOpenContact: () {},
               friendIds: const {},
               onAddFriend: (_) async {},
               gallerySubmissions: submissions.stream,

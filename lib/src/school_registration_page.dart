@@ -3,11 +3,10 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'app_ui.dart';
-import 'campus_photo_media.dart';
+import 'school_logo.dart';
 import 'data/school_registry.dart';
 
 typedef SchoolCatalogueFile = ({String name, Uint8List bytes});
-const _logoInputLimit = 20 * 1024 * 1024;
 
 class SchoolRegistrationPage extends StatefulWidget {
   const SchoolRegistrationPage({
@@ -18,7 +17,7 @@ class SchoolRegistrationPage extends StatefulWidget {
     this.verifiedApplicantEmail,
     this.verifyApplicant,
     this.accountActions,
-    this.pickLogo = _pickLogoFile,
+    this.pickLogo = pickSchoolLogoFile,
     this.pickCatalogue = _pickCatalogueFile,
   });
 
@@ -461,11 +460,13 @@ class _SchoolRegistrationPageState extends State<SchoolRegistrationPage> {
         _section('Files'),
         _attachment(
           label: 'School logo',
-          hint: 'PNG, JPEG or WebP · up to 20 MB',
-          fileName: _logo == null ? null : 'Logo attached',
+          hint: 'Square PNG, JPEG or WebP · up to $schoolLogoSourceLimitLabel',
+          fileName: _logo == null ? null : 'Transparent logo attached',
           icon: Icons.image_outlined,
-          onPressed: () =>
-              _pickAttachment(widget.pickLogo, (file) => _logo = file),
+          onPressed: () => _pickAttachment(
+            () => chooseSchoolLogo(context, pick: widget.pickLogo),
+            (file) => _logo = file,
+          ),
           preview: _logo == null
               ? null
               : Image.memory(
@@ -582,33 +583,6 @@ class _SchoolRegistrationPageState extends State<SchoolRegistrationPage> {
                 },
               ),
       ),
-    );
-  }
-}
-
-Future<Uint8List?> _pickLogoFile() async {
-  final file = await openFile(
-    acceptedTypeGroups: const [
-      XTypeGroup(
-        label: 'School logo',
-        extensions: ['jpg', 'jpeg', 'png', 'webp'],
-        mimeTypes: ['image/jpeg', 'image/png', 'image/webp'],
-        uniformTypeIdentifiers: ['public.image'],
-      ),
-    ],
-  );
-  if (file == null) return null;
-  if (await file.length() > _logoInputLimit) {
-    throw const SchoolRegistrationException('Choose a logo up to 20 MB.');
-  }
-  try {
-    return await encodeBoundedPng(
-      await file.readAsBytes(),
-      maxBytes: schoolLogoMaxBytes,
-    );
-  } catch (_) {
-    throw const SchoolRegistrationException(
-      'Choose a valid PNG, JPEG, or WebP logo.',
     );
   }
 }

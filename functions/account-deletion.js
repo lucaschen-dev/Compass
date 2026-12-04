@@ -29,6 +29,12 @@ export async function eraseCompassAccount(database, auth, uid) {
 
     await deleteMatches(school.collection('photoSubmissions')
       .where('authorId', '==', uid), (ref) => ref.delete());
+    await deleteMatches(school.collection('postSubmissions')
+      .where('authorId', '==', uid), (ref) => ref.delete());
+    for (const roomId of ['school', 'grade-9', 'grade-10', 'grade-11', 'grade-12']) {
+      await deleteMatches(school.collection('groupChats').doc(roomId)
+        .collection('messages').where('senderId', '==', uid), (ref) => ref.delete());
+    }
     const reports = school.collection('moderationReports');
     await deleteMatches(reports.where('reporterId', '==', uid), (ref) => ref.delete());
     await deleteMatches(reports.where('targetUid', '==', uid), (ref) => ref.delete());

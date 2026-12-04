@@ -34,7 +34,7 @@ New members verify their email at the school's exact domain. School administrato
 
 ## Spark attachments
 
-School logos accept PNG, JPEG, or WebP files up to 20 MiB. Compass resizes logos before uploading. Course catalogues accept PDFs up to 20 MiB. Firestore stores the PDF in 512 KiB chunks, uploaded in small batches. The application appears in the review queue once all chunks are confirmed. Only the applicant and granted platform reviewers can read the submitted attachments. School approval publishes the resized logo for discovery. The PDF and contact details stay private.
+School logos accept square PNG, JPEG, or WebP files up to 20 MiB. Compass clears plain backgrounds and preserves existing transparency, then saves a PNG up to 256 KiB. Course catalogues accept PDFs up to 20 MiB. Firestore stores the PDF in 512 KiB chunks, uploaded in small batches. The application appears in the review queue once all chunks are confirmed. Only the applicant and granted platform reviewers can read the submitted attachments. School approval publishes the resized logo for discovery. The PDF and contact details stay private.
 
 Deploy `firestore.rules` and `firestore.indexes.json` together. The index exemptions keep raw attachment fields out of indexes. Monitor the shared Spark database allowance of 1 GiB stored data, 50,000 reads and 20,000 writes per day, and 10 GiB per month of outbound transfer. These attachments share that allowance with the rest of Compass. [Firestore quotas](https://firebase.google.com/docs/firestore/quotas)
 

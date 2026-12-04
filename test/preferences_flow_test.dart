@@ -18,48 +18,55 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
 }
 
 void main() {
-  testWidgets(
-    'Home For you preferences survive refresh and remain school-scoped',
-    (tester) async {
-      final original = SharedPreferencesAsyncPlatform.instance;
-      SharedPreferencesAsyncPlatform.instance =
-          InMemorySharedPreferencesAsync.empty();
-      addTearDown(() => SharedPreferencesAsyncPlatform.instance = original);
-      tester.view.physicalSize = const Size(390, 844);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(() {
-        tester.view.resetPhysicalSize();
-        tester.view.resetDevicePixelRatio();
-      });
-      final store = SharedPreferencesAsync();
-      await seedSession(store, demoSchools.last, selected: false);
-      await seedSession(store, demoSchools.first);
-      await boot(tester);
-      await _tap(tester, find.text('For you'));
-      await _tap(tester, find.text('Interests'));
-      await _tap(tester, find.byKey(const ValueKey('interest-Robotics')));
-      await _tap(tester, find.byKey(const ValueKey('interest-Drawing')));
-      await _tap(tester, find.byKey(const ValueKey('save-preferences')));
-      expect(
-        StudentPreferences.fromStorage(
-          await store.getString(studentPreferencesKey(demoSchools.first)),
-          demoSchools.first,
-        ).interests,
-        {'Drawing', 'Robotics'},
-      );
-      await boot(tester);
-      await _tap(tester, find.text('For you'));
-      expect(find.text('Try the robotics open lab'), findsOneWidget);
-      await switchSchool(tester, 'Cedarbrook');
-      await _tap(tester, find.text('For you'));
-      expect(find.text('Make this feed yours'), findsOneWidget);
-      expect(
-        await store.getString(studentPreferencesKey(demoSchools.last)),
-        isNull,
-      );
-      expect(tester.takeException(), isNull);
-    },
-  );
+  testWidgets('Profile interests survive refresh and remain school-scoped', (
+    tester,
+  ) async {
+    final original = SharedPreferencesAsyncPlatform.instance;
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+    addTearDown(() => SharedPreferencesAsyncPlatform.instance = original);
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    final store = SharedPreferencesAsync();
+    await seedSession(store, demoSchools.last, selected: false);
+    await seedSession(store, demoSchools.first);
+    await boot(tester);
+    await _tap(tester, find.byTooltip('Personal center'));
+    await _tap(tester, find.text('Interests'));
+    await _tap(tester, find.byKey(const ValueKey('interest-Robotics')));
+    await _tap(tester, find.byKey(const ValueKey('interest-Drawing')));
+    await _tap(tester, find.byKey(const ValueKey('save-preferences')));
+    expect(
+      StudentPreferences.fromStorage(
+        await store.getString(studentPreferencesKey(demoSchools.first)),
+        demoSchools.first,
+      ).interests,
+      {'Drawing', 'Robotics'},
+    );
+    await boot(tester);
+    await _tap(tester, find.byTooltip('Personal center'));
+    await _tap(tester, find.text('Interests'));
+    expect(
+      tester
+          .widget<FilterChip>(find.byKey(const ValueKey('interest-Robotics')))
+          .selected,
+      isTrue,
+    );
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await switchSchool(tester, 'Cedarbrook');
+    expect(
+      await store.getString(studentPreferencesKey(demoSchools.last)),
+      isNull,
+    );
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('saving failure keeps the draft open and permits retry', (
     tester,

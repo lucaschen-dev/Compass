@@ -1,23 +1,30 @@
 # Compass
 
-Compass is a Flutter school community app. The hosted preview is available at [Compass](https://compass-lucas.lucasinus.chatgpt.site). The Site is private to its owner and uses ChatGPT sign-in at the hosting boundary.
+Compass is a Flutter app for academics and school communities. The hosted preview is available at [Compass](https://compass-lucas.lucasinus.chatgpt.site). The Site is private to its owner and uses ChatGPT sign-in at the hosting boundary.
 
 ## Experience
 
 - The welcome screen opens **Find Your School**, a searchable list of approved schools. Pick a school to sign in. **Register** opens the school application form, with email verification at submission. Approved schools display their uploaded logo and chosen color.
 - Learners join approved schools by verifying their school email and completing name and grade onboarding. The iPhone and Mac apps use a Compass password. School administrators can enable Google sign-in on the web for verified school email addresses. Existing Google users can use **Forgot password** to set a Compass password for the same account. Sessions survive refresh.
-- A school arrival animation fades in Compass and the school mark, then moves both into the Home header. The same brand elements remain mounted in the header, with stable type and color throughout the movement. Reduced-motion preferences are respected.
-- Four destinations: **Home**, **Guide**, **Chat**, and **Courses**. On Mac, the blue chat button opens a two-pane messaging workspace. The personal center is at the upper left. Appearance settings live inside the personal center.
-- Home carries Latest and For you feeds, six post categories, category/subtag filters, keyword search, topic recommendations, comments, likes, saved posts, anonymous posts, targeted questions, priorities, gallery posts, and composer drafts. For example, follow **Clubs → Badminton** to recommend badminton posts. Existing interest/time preferences still recommend sample peers, clubs, and events.
+- A school arrival animation moves the school mark into the circular Chat button at the lower right. Reduced-motion preferences are respected.
+- **Academics** opens after sign-in. **Community** and **Resources** stay in the main navigation. Chat uses a two-pane workspace where there is room. On phones, the bottom bar reserves the system gesture area and tab changes give haptic feedback.
+- **Community** puts posts first, with search and school categories available from the toolbar. Calendar, campus photos, and contacts have shortcuts above the feed. Important posts have their own section.
 - Named posts and comments show the author’s Compass profile name to readers at the same school. Anonymous posts display an anonymous label and omit the name field.
-- Home includes a **First week** launcher for the calendar, adviser and classroom directory, clubs, and school connections.
+- Community includes a **First week** launcher for the calendar, adviser and classroom directory, clubs, and school connections.
 - **Campus photos** groups Photo Gallery posts by date. Example albums show how Student Council and Photography Club could use the gallery. School members can submit up to four compressed photos per album. Approved albums appear in the school feed. Members can report posts, comments and messages or block the sender.
-- A centered editable profile photo, full name, grade, bio, Posts/Saved/About sections, and settings.
-- Guide separates **Dress code**, **Grade**, **Faculty & classrooms**, **Campus life**, and **Course catalog**. Guide reading progress and course search remain available.
-- **Add friend** in Chat and **Friends and requests** in the personal center connect Firebase accounts in the same Compass school. Search for people who chose to show their name, or enter a Compass code. A request becomes a friendship only after the recipient accepts it. The Requests view supports accepting, declining and canceling pending requests. The local preview still uses sample classmates.
-- Signed-in Chat lists accepted friends. Conversations support text and photos, inline replies, reactions, edits, and undo send. On a keyboard, press **Enter** to send and **Shift+Enter** to add a line. Firestore limits direct chat access to the two members of the accepted friendship. Messages are stored without end-to-end encryption.
+- Profiles include a photo, full name, bio, bookmarks, pending posts, and settings. The school's enrolled grade determines grade chat membership.
+- Resources brings together school links, dress code, grade guidance, faculty, campus life, and the course catalog. Verified school administrators publish and edit their own school’s resource cards. Existing reading progress and course search remain available.
+- **Contact** is available from Community and Chat. Browse Faculty and Student, search names, and open a direct conversation with a listed member of the same school. A member can change directory visibility or block a contact. Opening a conversation again preserves its messages.
+- Chat supports text and photos, inline replies, reactions, edits, and undo send. Press **Enter** to send and **Shift+Enter** to add a line. Messages are stored in Firebase without end-to-end encryption.
+- Chat includes the group named for the school and the student's enrolled grade group. School administrators manage those names in **Admin Login → [school] → School groups**. Members can create a group with up to seven other people in their school and rename groups they own. Open a conversation’s menu to pin or mute it.
 - The local preview still includes sample direct and group conversations, swipe-to-reply, reactions, drafts, and local photo attachments.
-- Courses provides **Month**, **Week**, and **Day** views, day agendas, calendar details, local ICS import, and folded **Graduation Requirements**. The existing manual requirement calculations are preserved.
+- **Academics** opens the student home, with a short list for assignments, attendance, and classes. Students can submit online work, see individual course grades, and open published term report cards. Missed online work counts as zero until graded. Offline work counts once scored.
+- **Community** separates Important and Regular posts and uses categories created by each school’s administrators. Open **收藏** in Profile to revisit bookmarked posts. **Settings → Switch school** opens the school list.
+
+- **Academics → Attendance** shows one summary for the student across all classes. Each school day counts once.
+- In an online assignment, **Submit work → Upload file** attaches one file up to 3 MiB. Students can submit a file, an answer or a link. Staff can open the attachment with the submission.
+- Posts go through a text check before submission. In **Admin Login → [school] → Post review**, school administrators can require their approval for new text posts, review pending posts and photo albums, and publish or reject them. Automatic text checks run with either setting. **Settings → Post review (Demo)** previews the workflow locally.
+- **Community → Calendar** opens the school calendar. **Resources → Graduation requirements** opens the credit checklist. The calendar provides **Month**, **Week**, and **Day** views, day agendas, event details, and local ICS import. Graduation requirements use the existing manual calculations.
 
 ## School registration and email
 
@@ -35,9 +42,15 @@ Release builds use the production Worker by default. Buttons in both emails open
 
 See [Moderation](docs/moderation.md) for handling reports and photo submissions.
 
+### Chat notifications
+
+Students enable alerts in **Settings → Message notifications**. Muted conversations stay in Chat without sending alerts. Notifications use a generic preview and an account-scoped Firebase installation registration. Deploy `notifyDirectChat` and `notifyGroupChat` from the `chat-notifications` codebase.
+
+For Apple builds, use an APNs-enabled provisioning profile and upload the matching APNs credential to the app in Firebase. The optional `Runner/Push.entitlements` files use `COMPASS_APS_ENVIRONMENT` to select the provisioning environment. For the web build, set `COMPASS_WEB_PUSH_KEY` to the project's public Web Push key.
+
 ## Calendar subscriptions
 
-On the first visit to Courses, Compass asks for the student's own private WebCal/HTTPS link. Connecting succeeds only after a valid feed is fetched and saved. It refreshes when Courses opens or resumes and every 15 minutes while that page remains open; it does not run a background service after the app closes. Manual refresh is also available. If an update fails, the last successful snapshot remains visible. A file import is a snapshot until a subscription is connected.
+On the first visit to **School calendar**, Compass asks for the student's own private WebCal/HTTPS link. Connecting succeeds only after a valid feed is fetched and saved. It refreshes when the calendar opens or resumes and every 15 minutes while that page remains open; it does not run a background service after the app closes. Manual refresh is also available. If an update fails, the last successful snapshot remains visible. A file import is a snapshot until a subscription is connected.
 
 The hosted app fetches calendars through a same-origin Cloudflare Worker, avoiding browser CORS restrictions. The gateway requires the hosting platform's authenticated identity, permits only known hosted calendar providers, rejects redirects and non-HTTPS destinations, limits request/feed sizes, applies a timeout, forwards no visitor credentials, and returns `private, no-store`. Native builds can fetch the same allowed HTTPS providers directly. Supported providers are MySchoolApp, Google Calendar, Outlook, and public iCloud calendar hosts. Other providers can use file import until explicitly supported.
 
@@ -49,7 +62,7 @@ Calendar events do not automatically change requirement completion. Event-to-cou
 
 ## Data separation
 
-Storage follows `compass.preview.<school-id>...`. Guide, requirement and preference settings use school-scoped device keys. Sample contacts, private calendar subscriptions and chat caches use account-scoped keys. Real connections sync from Firestore and require an accepted request. Sample contacts never become real friendships. Private account profiles remain owner-readable. People can opt into the directory with their name and turn visibility off again. A pre-login calendar is migrated to the first local account only. Appearance is an app preference. Local storage belongs to the browser and origin.
+Storage follows `compass.preview.<school-id>...`. Guide, requirement and preference settings use school-scoped device keys. Sample contacts, private calendar subscriptions and chat caches use account-scoped keys. Direct conversations use a school-scoped conversation pair in Firestore. Sample contacts never become real friendships. Private account profiles remain owner-readable. People can opt into the directory with their name and turn visibility off again. A pre-login calendar is migrated to the first local account only. Appearance is an app preference. Local storage belongs to the browser and origin.
 
 ## Develop
 

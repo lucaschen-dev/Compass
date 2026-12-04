@@ -1,10 +1,11 @@
 import Cocoa
 import FlutterMacOS
+import ImageIO
+import PhotosUI
+import SwiftUI
 
 class MainFlutterWindow: NSWindow, NSWindowDelegate {
   private var enteringOrUsingFullScreen = false
-  private var appearanceBeforeChat: NSAppearance?
-  private lazy var chatToolbar = NSToolbar(identifier: "CompassChat")
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -12,6 +13,8 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
     self.contentViewController = flutterViewController
     styleMask.insert(.fullSizeContentView)
     titleVisibility = .hidden
+    toolbarStyle = .unifiedCompact
+    toolbar = NSToolbar(identifier: "CompassWindow")
     titlebarAppearsTransparent = true
     titlebarSeparatorStyle = .none
     self.setFrame(windowFrame, display: true)
@@ -23,19 +26,20 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
     )
     titleBarMetrics.setStreamHandler(TitleBarMetrics(window: self))
 
-    let windowChrome = FlutterMethodChannel(
-      name: "compass/macos_window_chrome",
+    let photoLibrary = FlutterMethodChannel(
+      name: "compass/macos_photo_library",
       binaryMessenger: messenger
     )
-    windowChrome.setMethodCallHandler { [weak self] call, result in
-      guard call.method == "setChatToolbar",
-            let arguments = call.arguments as? [String: Bool],
-            let enabled = arguments["enabled"] else {
+    photoLibrary.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "pickPhoto" else {
         result(FlutterMethodNotImplemented)
         return
       }
-      self?.setChatToolbar(enabled, dark: arguments["dark"] == true)
-      result(nil)
+      guard let self else {
+        result(nil)
+        return
+      }
+      self.pickChatPhoto(result)
     }
 
     RegisterGeneratedPlugins(registry: flutterViewController)
@@ -52,20 +56,35 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
     updateWindowedSizeLimits()
   }
 
-  private func setChatToolbar(_ enabled: Bool, dark: Bool) {
-    if enabled {
-      if toolbar !== chatToolbar {
-        appearanceBeforeChat = appearance
-      }
-      appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-      toolbarStyle = .unifiedCompact
-      toolbar = chatToolbar
-    } else if toolbar === chatToolbar {
-      toolbar = nil
-      toolbarStyle = .automatic
-      appearance = appearanceBeforeChat
-      appearanceBeforeChat = nil
+  private func pickChatPhoto(_ result: @escaping FlutterResult) {
+    guard attachedSheet == nil else {
+      result(nil)
+      return
     }
+    let sheet = NSPanel(
+      contentRect: NSRect(x: 0, y: 0, width: 320, height: 128),
+      styleMask: [.titled],
+      backing: .buffered,
+      defer: false
+    )
+    sheet.title = "Photo library"
+    sheet.contentViewController = NSHostingController(
+      rootView: ChatPhotoLibrary { [weak self, weak sheet] selection in
+        guard let self, let sheet, self.attachedSheet === sheet else { return }
+        self.endSheet(sheet)
+        switch selection {
+        case .success(let data):
+          result(data.map { FlutterStandardTypedData(bytes: $0) })
+        case .failure:
+          result(FlutterError(
+            code: "photo_unavailable",
+            message: "Could not open this photo.",
+            details: nil
+          ))
+        }
+      }
+    )
+    beginSheet(sheet)
   }
 
   @objc private func displayChanged(_ notification: Notification) {
@@ -147,6 +166,61 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
     return buttonTypes.contains { type in
       guard let button = standardWindowButton(type), !button.isHidden else { return false }
       return button.convert(button.bounds, to: nil).insetBy(dx: -3, dy: -3).contains(location)
+    }
+  }
+}
+
+private struct ChatPhotoLibrary: View {
+  let finish: (Result<Data?, Error>) -> Void
+  @State private var presented = false
+  @State private var photo: PhotosPickerItem?
+
+  var body: some View {
+    VStack(spacing: 16) {
+      if photo == nil {
+        Button("Open Photo Library") { presented = true }
+      } else {
+        ProgressView()
+      }
+      Button("Cancel") { finish(.success(nil)) }
+    }
+    .frame(width: 320, height: 128)
+    .photosPicker(
+      isPresented: $presented,
+      selection: $photo,
+      matching: .images,
+      preferredItemEncoding: .compatible
+    )
+    .task { presented = true }
+    .onChange(of: presented) { wasPresented, isPresented in
+      if wasPresented && !isPresented {
+        Task { @MainActor in
+          await Task.yield()
+          if photo == nil && !presented { finish(.success(nil)) }
+        }
+      }
+    }
+    .onChange(of: photo) { _, selected in
+      guard let selected else { return }
+      Task { @MainActor in
+        do {
+          guard
+            let data = try await selected.loadTransferable(type: Data.self),
+            let source = CGImageSourceCreateWithData(data as CFData, nil),
+            let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+              kCGImageSourceCreateThumbnailFromImageAlways: true,
+              kCGImageSourceCreateThumbnailWithTransform: true,
+              kCGImageSourceThumbnailMaxPixelSize: 1440,
+            ] as CFDictionary),
+            let jpeg = NSBitmapImageRep(cgImage: thumbnail).representation(
+              using: .jpeg, properties: [.compressionFactor: 0.88]
+            )
+          else { throw CocoaError(.fileReadCorruptFile) }
+          finish(.success(jpeg))
+        } catch {
+          finish(.failure(error))
+        }
+      }
     }
   }
 }

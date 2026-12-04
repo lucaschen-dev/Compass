@@ -4,8 +4,6 @@ import 'package:material_ui/material_ui.dart';
 
 import 'school_demo.dart';
 import 'app_ui.dart';
-import 'school_calendar_card.dart';
-import 'school_calendar_data.dart';
 
 class DemoHomePage extends StatelessWidget {
   const DemoHomePage({super.key, required this.school});
@@ -250,100 +248,75 @@ class _DemoProfilePageState extends State<DemoProfilePage> {
   }
 }
 
-class DemoAcademicsPage extends StatefulWidget {
-  const DemoAcademicsPage({
+class GraduationRequirementsPage extends StatefulWidget {
+  const GraduationRequirementsPage({
     super.key,
     required this.school,
     required this.ucInterest,
     required this.completedByRequirement,
     required this.onAdjustCompleted,
-    required this.calendar,
-    required this.onSaveCalendar,
-    this.promptCalendar = false,
-    this.onCalendarPrompted,
-    this.onUcInterestChanged,
+    required this.onUcInterestChanged,
   });
 
   final DemoSchool school;
   final bool ucInterest;
-  final bool promptCalendar;
-  final Future<void> Function()? onCalendarPrompted;
-  final Future<void> Function(bool)? onUcInterestChanged;
-  final ImportedSchoolCalendar? calendar;
-  final Future<void> Function(ImportedSchoolCalendar?) onSaveCalendar;
+  final Future<void> Function(bool) onUcInterestChanged;
   final Map<String, int> completedByRequirement;
   final Future<void> Function(DemoCreditRequirement requirement, int next)
   onAdjustCompleted;
 
   @override
-  State<DemoAcademicsPage> createState() => _DemoAcademicsPageState();
+  State<GraduationRequirementsPage> createState() =>
+      _GraduationRequirementsPageState();
 }
 
-class _DemoAcademicsPageState extends State<DemoAcademicsPage> {
-  int _completed(DemoCreditRequirement requirement) =>
-      widget.completedByRequirement[requirement.id] ?? 0;
+class _GraduationRequirementsPageState
+    extends State<GraduationRequirementsPage> {
+  late bool _ucInterest = widget.ucInterest;
 
   @override
   Widget build(BuildContext context) {
-    final school = widget.school;
     final theme = Theme.of(context);
-    final requirements = school.requirementsChecklist(
-      ucInterest: widget.ucInterest,
+    final requirements = widget.school.requirementsChecklist(
+      ucInterest: _ucInterest,
     );
-    return ContentColumn(
-      children: [
-        Text('Courses', style: theme.textTheme.headlineLarge),
-        const SizedBox(height: 22),
-        SchoolCalendarCard(
-          key: ValueKey(school.id),
-          schoolId: school.id,
-          calendar: widget.calendar,
-          onSaveCalendar: widget.onSaveCalendar,
-          promptOnOpen: widget.promptCalendar,
-          onPrompted: widget.onCalendarPrompted,
-        ),
-        const SizedBox(height: 30),
-        DecoratedBox(
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surfaceContainerLow,
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: ExpansionTile(
-            key: PageStorageKey('${school.id}-graduation'),
-            initiallyExpanded: false,
-            tilePadding: const EdgeInsets.symmetric(horizontal: 14),
-            shape: const Border(),
-            collapsedShape: const Border(),
-            title: const Text('Graduation Requirements'),
-            children: [
-              if (widget.onUcInterestChanged != null)
-                MergeSemantics(
-                  child: ListTile(
-                    title: const Text('UC admission requirements'),
-                    trailing: CupertinoSwitch(
-                      activeTrackColor: theme.colorScheme.primary,
-                      value: widget.ucInterest,
-                      onChanged: (value) => appSave(
-                        context,
-                        () => widget.onUcInterestChanged!(value),
-                      ),
-                    ),
-                  ),
-                ),
-              _RequirementsCard(
-                title: '',
-                subtitle: widget.ucInterest
-                    ? '9–12 and UC requirements'
-                    : '9–12 requirements',
-                instructions: '',
-                requirements: requirements,
-                completedFor: _completed,
-                onAdjust: widget.onAdjustCompleted,
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Graduation requirements')),
+      body: ContentColumn(
+        children: [
+          MergeSemantics(
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('UC admission requirements'),
+              trailing: CupertinoSwitch(
+                activeTrackColor: theme.colorScheme.primary,
+                value: _ucInterest,
+                onChanged: (value) => appSave(context, () async {
+                  await widget.onUcInterestChanged(value);
+                  if (mounted) setState(() => _ucInterest = value);
+                }),
               ),
-            ],
+            ),
           ),
-        ),
-      ],
+          const SizedBox(height: 8),
+          _RequirementsCard(
+            title: '',
+            subtitle: _ucInterest
+                ? '9–12 and UC requirements'
+                : '9–12 requirements',
+            instructions: '',
+            requirements: requirements,
+            completedFor: (requirement) =>
+                widget.completedByRequirement[requirement.id] ?? 0,
+            onAdjust: (requirement, next) async {
+              await widget.onAdjustCompleted(requirement, next);
+              // An adjustment can also update the overall course total.
+              if (mounted) setState(() {});
+            },
+          ),
+        ],
+      ),
     );
   }
 }

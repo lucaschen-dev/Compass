@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:compass_flutter/src/community_models.dart';
+import 'package:compass_flutter/src/demo_chat_page.dart';
 import 'package:compass_flutter/src/local_accounts.dart';
 import 'package:compass_flutter/src/school_demo.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -46,6 +47,7 @@ void main() {
     await prefs.setString('compass.preview.selectedSchool', school.id);
     await prefs.setString(sessionKey, first.email);
     await boot(tester);
+    await destination(tester, 'Community');
 
     await tapVisible(tester, find.text('First week'));
     await tapVisible(tester, find.text('Find an adviser or classroom'));
@@ -55,17 +57,19 @@ void main() {
     await tapVisible(tester, find.text('Meet sample classmates'));
     await tester.enterText(find.byType(TextField), classmate.name);
     await tester.pumpAndSettle();
-    await tapVisible(tester, find.widgetWithText(TextButton, 'Add friend'));
-    expect(find.text('Added'), findsOneWidget);
+    await tapVisible(tester, find.byTooltip('Message ${classmate.name}'));
+    expect(find.byType(ConversationPage), findsOneWidget);
 
     await prefs.setString(sessionKey, second.email);
     await boot(tester);
+    await destination(tester, 'Community');
     await tapVisible(tester, find.text('First week'));
     await tapVisible(tester, find.text('Meet sample classmates'));
     await tester.enterText(find.byType(TextField), classmate.name);
     await tester.pumpAndSettle();
-    expect(find.widgetWithText(TextButton, 'Add friend'), findsOneWidget);
-    expect(find.text('Added'), findsNothing);
+    expect(find.byTooltip('Message ${classmate.name}'), findsOneWidget);
+    final stored = await prefs.getString(communityStoreKey(school, second));
+    expect(stored?.contains('direct-${classmate.id}'), isNot(true));
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
   });

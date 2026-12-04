@@ -7,7 +7,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
-  const teacher = SchoolDirectoryMember(uid: 'jordan', name: 'Jordan Lee');
+  const teacher = SchoolDirectoryMember(
+    uid: 'jordan',
+    name: 'Jordan Lee',
+    isFaculty: true,
+  );
   const classmate = SchoolDirectoryMember(uid: 'morgan', name: 'Morgan Chen');
 
   Future<void> showPeople(
@@ -33,78 +37,34 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Finder view(String title) => find.widgetWithText(ChoiceChip, title);
-
-  testWidgets(
-    'search sends a pending request and only acceptance adds a friend',
-    (tester) async {
-      final repo = _FriendFixture([teacher, classmate]);
-      (String, String)? openedChat;
-      await showPeople(
-        tester,
-        repo,
-        onOpenChat: (_, uid, name) => openedChat = (uid, name),
-      );
-      await tester.enterText(find.byType(TextField), 'jordan');
-      await tester.pumpAndSettle();
-      expect(find.text(teacher.name), findsOneWidget);
-      expect(find.text(classmate.name), findsNothing);
-      await tester.ensureVisible(find.text('Send request'));
-      await tester.tap(find.text('Send request'));
-      await tester.pumpAndSettle();
-      expect(repo.sent, [teacher.uid]);
-      expect(find.text('Requested'), findsOneWidget);
-
-      await tester.tap(view('Friends'));
-      await tester.pumpAndSettle();
-      expect(find.text(teacher.name), findsNothing);
-      expect(find.text('Accepted requests appear here.'), findsOneWidget);
-      expect(find.byTooltip('Message Jordan Lee'), findsNothing);
-      repo.replaceRequests([
-        const SchoolFriendRequest(
-          senderId: 'me',
-          recipientId: 'jordan',
-          status: FriendRequestStatus.accepted,
-        ),
-      ]);
-      await tester.pumpAndSettle();
-      expect(find.text(teacher.name), findsOneWidget);
-      expect(find.text('Accepted requests appear here.'), findsNothing);
-      await tester.tap(find.byTooltip('Message Jordan Lee'));
-      expect(openedChat, (teacher.uid, teacher.name));
-      expect(tester.takeException(), isNull);
-    },
-  );
-
-  testWidgets('incoming request can be accepted even when sender is unlisted', (
+  testWidgets('Faculty and Student are searchable and start a direct chat', (
     tester,
   ) async {
-    final repo = _FriendFixture([classmate]);
-    repo.replaceRequests([
-      const SchoolFriendRequest(
-        senderId: 'jordan',
-        senderName: 'Jordan Lee',
-        recipientId: 'me',
-        status: FriendRequestStatus.pending,
-      ),
-    ]);
-    await showPeople(tester, repo);
+    final repo = _FriendFixture([teacher, classmate]);
+    (String, String)? openedChat;
+    await showPeople(
+      tester,
+      repo,
+      onOpenChat: (_, uid, name) => openedChat = (uid, name),
+    );
+    expect(find.text(classmate.name), findsOneWidget);
     expect(find.text(teacher.name), findsNothing);
-    await tester.tap(view('Requests (1)'));
+
+    await tester.tap(find.text('Faculty'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'jordan');
     await tester.pumpAndSettle();
     expect(find.text(teacher.name), findsOneWidget);
-    await tester.tap(find.text('Accept'));
+    expect(find.text(classmate.name), findsNothing);
+    await tester.tap(find.byTooltip('Message Jordan Lee'));
     await tester.pumpAndSettle();
-    expect(repo.responses, [(teacher.uid, true)]);
-    expect(find.text('No pending requests.'), findsOneWidget);
-    await tester.tap(view('Friends'));
-    await tester.pumpAndSettle();
-    expect(find.text(teacher.name), findsOneWidget);
+    expect(repo.started, [teacher.uid]);
+    expect(openedChat, (teacher.uid, teacher.name));
+    expect(find.text('Requests'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
-  testWidgets('opt-in controls own listing and exact codes can be requested', (
-    tester,
-  ) async {
+  testWidgets('Contact visibility can be enabled and disabled', (tester) async {
     final repo = _FriendFixture([]);
     await showPeople(tester, repo);
     expect(
@@ -125,22 +85,6 @@ void main() {
       false,
     );
 
-    await tester.tap(find.text('Add by code'));
-    await tester.pumpAndSettle();
-    final dialogField = find.descendant(
-      of: find.byType(AlertDialog),
-      matching: find.byType(TextField),
-    );
-    await tester.enterText(dialogField, ' HiddenCode ');
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, 'Send request'));
-    await tester.pumpAndSettle();
-    expect(repo.sent, ['HiddenCode']);
-    expect(find.text('Waiting for acceptance'), findsOneWidget);
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
-    expect(repo.canceled, ['HiddenCode']);
-    expect(find.text('No pending requests.'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }
@@ -149,14 +93,9 @@ class _FriendFixture implements FriendRepository {
   _FriendFixture(this._members);
 
   List<SchoolDirectoryMember> _members;
-  List<SchoolFriendRequest> _currentRequests = [];
   final _membersStream =
       StreamController<List<SchoolDirectoryMember>>.broadcast();
-  final _requestsStream =
-      StreamController<List<SchoolFriendRequest>>.broadcast();
-  final sent = <String>[];
-  final canceled = <String>[];
-  final responses = <(String, bool)>[];
+  final started = <String>[];
 
   @override
   String get uid => 'me';
@@ -168,17 +107,6 @@ class _FriendFixture implements FriendRepository {
   Stream<List<SchoolDirectoryMember>> watchDirectory() async* {
     yield _members;
     yield* _membersStream.stream;
-  }
-
-  @override
-  Stream<List<SchoolFriendRequest>> watchRequests() async* {
-    yield _currentRequests;
-    yield* _requestsStream.stream;
-  }
-
-  void replaceRequests(List<SchoolFriendRequest> requests) {
-    _currentRequests = requests;
-    _requestsStream.add(requests);
   }
 
   @override
@@ -197,46 +125,11 @@ class _FriendFixture implements FriendRepository {
   }
 
   @override
-  Future<void> sendRequest(String otherUid) async {
-    sent.add(otherUid);
-    replaceRequests([
-      SchoolFriendRequest(
-        senderId: uid,
-        recipientId: otherUid,
-        status: FriendRequestStatus.pending,
-      ),
-    ]);
-  }
+  Future<void> startConversation(String otherUid) async =>
+      started.add(otherUid);
 
   @override
-  Future<void> respondToRequest(String otherUid, {required bool accept}) async {
-    responses.add((otherUid, accept));
-    replaceRequests([
-      SchoolFriendRequest(
-        senderId: otherUid,
-        senderName: _currentRequests.single.senderName,
-        recipientId: uid,
-        status: accept
-            ? FriendRequestStatus.accepted
-            : FriendRequestStatus.declined,
-      ),
-    ]);
-  }
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 
-  @override
-  Future<void> cancelRequest(String otherUid) async {
-    canceled.add(otherUid);
-    replaceRequests([
-      SchoolFriendRequest(
-        senderId: uid,
-        recipientId: otherUid,
-        status: FriendRequestStatus.canceled,
-      ),
-    ]);
-  }
-
-  Future<void> close() async {
-    await _membersStream.close();
-    await _requestsStream.close();
-  }
+  Future<void> close() => _membersStream.close();
 }

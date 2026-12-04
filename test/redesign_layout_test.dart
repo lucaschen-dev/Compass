@@ -11,6 +11,83 @@ import 'package:shared_preferences_platform_interface/shared_preferences_async_p
 import 'fixtures/app_session.dart';
 
 void main() {
+  testWidgets(
+    'phone navigation gives feedback and offers native attachment sources',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      tester.view.viewPadding = const FakeViewPadding(bottom: 34);
+      tester.view.padding = const FakeViewPadding(bottom: 34);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetViewPadding);
+      addTearDown(tester.view.resetPadding);
+      final previous = SharedPreferencesAsyncPlatform.instance;
+      SharedPreferencesAsyncPlatform.instance =
+          InMemorySharedPreferencesAsync.empty();
+      addTearDown(() => SharedPreferencesAsyncPlatform.instance = previous);
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final feedback = <Object?>[];
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'HapticFeedback.vibrate') {
+          feedback.add(call.arguments);
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+
+      await seedSession(SharedPreferencesAsync(), demoSchools.first);
+      await boot(tester);
+      final bar = find.byKey(const ValueKey('campus-bottom-navigation'));
+      final activeTab = find.descendant(
+        of: bar,
+        matching: find.text('Academics'),
+      );
+      // The navigation must paint through the home-indicator area without
+      // moving its controls into that area or clipping the scroll view.
+      expect(tester.getBottomLeft(bar).dy, 844);
+      expect(tester.getBottomLeft(activeTab).dy, lessThan(844 - 34));
+      final edge = find.byKey(const ValueKey('campus-scroll-edge'));
+      expect(tester.getBottomLeft(edge).dy, tester.getTopLeft(bar).dy);
+      expect(find.text('Environmental Science'), findsOneWidget);
+      expect(find.text('Assignments'), findsWidgets);
+      expect(find.text('Attendance'), findsWidgets);
+      expect(find.text('×'), findsNothing);
+      expect(
+        tester.getCenter(find.byTooltip('Personal center')).dx,
+        greaterThan(195),
+      );
+      final launcher = find.byTooltip('Open chat');
+      expect(
+        find.descendant(of: bar, matching: find.text('Chat')),
+        findsNothing,
+      );
+      expect(
+        tester.getRect(launcher).bottom,
+        lessThan(tester.getRect(bar).top),
+      );
+      await tapVisible(tester, launcher);
+      expect(feedback, ['HapticFeedbackType.selectionClick']);
+      await tapVisible(tester, find.text('Maya Chen'));
+      await tapVisible(tester, find.byTooltip('Add attachment'));
+      expect(find.text('Photo library'), findsOneWidget);
+      expect(find.text('Camera'), findsOneWidget);
+      expect(find.text('Browse files'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Add attachment'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tapVisible(tester, find.byTooltip('Back to campus'));
+      expect(find.text('Environmental Science'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.iOS}),
+  );
+
   testWidgets('Mac opens chat from its floating button and returns to campus', (
     tester,
   ) async {
@@ -28,18 +105,10 @@ void main() {
     const titleBar = MethodChannel('compass/macos_title_bar_inset');
     messenger.setMockMethodCallHandler(titleBar, (_) async => null);
     addTearDown(() => messenger.setMockMethodCallHandler(titleBar, null));
-    const windowChrome = MethodChannel('compass/macos_window_chrome');
-    final toolbarStates = <bool>[];
-    messenger.setMockMethodCallHandler(windowChrome, (call) async {
-      expect(call.method, 'setChatToolbar');
-      toolbarStates.add((call.arguments as Map)['enabled'] as bool);
-      return null;
-    });
-    addTearDown(() => messenger.setMockMethodCallHandler(windowChrome, null));
 
     await seedSession(SharedPreferencesAsync(), demoSchools.first);
     await boot(tester);
-    await destination(tester, 'Guide');
+    await destination(tester, 'Resources');
     expect(find.text('Chat'), findsNothing);
     final launcher = find.byTooltip('Open chat');
     final position = tester.getCenter(launcher);
@@ -47,11 +116,10 @@ void main() {
     expect(position.dy, greaterThan(315));
 
     await tapVisible(tester, launcher);
-    expect(toolbarStates, [true]);
     final composer = find.widgetWithText(TextField, 'Message');
     final send = find.byTooltip('Send message');
     expect(composer, findsOneWidget);
-    expect(find.text('Guide'), findsNothing);
+    expect(find.text('Resources'), findsNothing);
     final sidebar = find
         .ancestor(
           of: find.byType(ChatInboxHeader),
@@ -119,7 +187,6 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(find.text('Dress code'), findsOneWidget);
-    expect(toolbarStates, [true, false]);
 
     await tapVisible(tester, launcher);
     expect(
@@ -131,7 +198,6 @@ void main() {
     );
     await tapVisible(tester, find.byTooltip('Back to campus'));
     expect(find.text('Dress code'), findsOneWidget);
-    expect(toolbarStates, [true, false, true, false]);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   }, variant: const TargetPlatformVariant({TargetPlatform.macOS}));
@@ -160,19 +226,37 @@ void main() {
         await seedSession(prefs, demoSchools.first);
         await prefs.setString('compass.preview.theme', brightness.name);
         await boot(tester);
+        expect(find.text('Environmental Science'), findsOneWidget);
+        await destination(tester, 'Community');
         expect(find.text('Anyone up for a match?'), findsOneWidget);
-        await tapVisible(tester, find.text('For you'));
-        await tapVisible(tester, find.byTooltip('Choose post topics'));
-        await tapVisible(tester, find.text('Badminton'));
-        await tapVisible(tester, find.text('Save topics'));
+        expect(find.text('For you'), findsNothing);
+        expect(find.text('Latest'), findsNothing);
+        expect(find.text('School links'), findsNothing);
+        expect(find.text('People'), findsNothing);
+        expect(find.text('Important'), findsOneWidget);
+        expect(find.text('Regular posts'), findsOneWidget);
+        expect(
+          tester.getRect(find.byTooltip('Like post').first).right,
+          lessThan(tester.getRect(find.byTooltip('Open chat')).left),
+        );
+        final contact = find.text('Contact');
+        expect(
+          tester.getCenter(contact).dx,
+          greaterThan(tester.getCenter(find.text('Campus photos')).dx),
+        );
+        await tapVisible(tester, find.byTooltip('Post options'));
+        await tapVisible(
+          tester,
+          find.widgetWithText(CheckedPopupMenuItem<String>, 'After school'),
+        );
         expect(find.text('Anyone up for a match?'), findsOneWidget);
         expect(find.text('Where is the art studio?'), findsNothing);
-        await destination(tester, 'Guide');
+        await destination(tester, 'Resources');
         await tapVisible(tester, find.text('Faculty & classrooms'));
         expect(find.text('Morgan Lee'), findsOneWidget);
         await tester.pageBack();
         await tester.pumpAndSettle();
-        await destination(tester, 'Chat');
+        await tapVisible(tester, find.byTooltip('Open chat'));
         final splitChat = size.width >= chatSplitWidth;
         if (splitChat) {
           expect(
@@ -216,12 +300,18 @@ void main() {
           await tester.pageBack();
           await tester.pumpAndSettle();
         }
-        await destination(tester, 'Courses');
-        expect(find.text('Academics'), findsNothing);
+        await tapVisible(tester, find.byTooltip('Back to campus'));
+        await destination(tester, 'Academics');
+        expect(find.text('Environmental Science'), findsOneWidget);
         expect(find.text('English'), findsNothing);
+        expect(find.text('School calendar'), findsNothing);
+        await destination(tester, 'Resources');
+        await tapVisible(tester, find.text('School calendar'));
         await tapVisible(tester, find.text('Week'));
         await tapVisible(tester, find.text('Day'));
         await tapVisible(tester, find.text('Month'));
+        await tester.pageBack();
+        await tester.pumpAndSettle();
         await tapVisible(tester, find.byTooltip('Personal center'));
         expect(find.text('Alex Chen'), findsOneWidget);
         await tapVisible(tester, find.text('Edit profile'));

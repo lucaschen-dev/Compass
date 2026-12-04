@@ -1,8 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/cupertino.dart'
-    show CupertinoIcons, CupertinoSlidingSegmentedControl, CupertinoSwitch;
+import 'package:flutter/cupertino.dart' show CupertinoIcons, CupertinoSwitch;
 import 'package:material_ui/material_ui.dart';
 
 import 'activity_pages.dart';
@@ -11,42 +10,43 @@ import 'campus_photo_media.dart';
 import 'campus_photos_page.dart';
 import 'community_models.dart';
 import 'data/school_moderation.dart';
-import 'for_you_page.dart';
+import 'data/school_post_review.dart';
 import 'moderation/text_moderation.dart';
-import 'recommendations.dart';
 import 'school_moderation_ui.dart';
 
 class CommunityFeed extends StatefulWidget {
   const CommunityFeed({
     super.key,
     required this.community,
-    required this.preferences,
-    required this.onSavePreferences,
     required this.friendIds,
     required this.onAddFriend,
     this.newcomerSection,
     this.onRefreshPhotos,
     this.submitGalleryPost,
     this.gallerySubmissions,
+    required this.onOpenCalendar,
+    required this.onOpenContact,
+    this.postReview,
+    this.bottomPadding,
   });
   final CommunityController community;
-  final StudentPreferences preferences;
-  final Future<void> Function(StudentPreferences) onSavePreferences;
   final Set<String> friendIds;
   final Future<void> Function(String)? onAddFriend;
   final Widget? newcomerSection;
   final Future<void> Function()? onRefreshPhotos;
   final Future<void> Function(CommunityPost)? submitGalleryPost;
   final Stream<List<GallerySubmission>>? gallerySubmissions;
+  final VoidCallback onOpenCalendar, onOpenContact;
+  final SchoolPostReview? postReview;
+  final double? bottomPadding;
   @override
   State<CommunityFeed> createState() => _CommunityFeedState();
 }
 
 class _CommunityFeedState extends State<CommunityFeed> {
-  PostCategory? _category;
-  String? _subtag;
+  String? _category;
   String _query = '';
-  bool _forYou = false;
+  bool _searchOpen = false;
   Timer? _expiry;
   @override
   void initState() {
@@ -63,13 +63,6 @@ class _CommunityFeedState extends State<CommunityFeed> {
   }
 
   CommunityController get c => widget.community;
-  Future<void> _topics() => showModalBottomSheet<void>(
-    context: context,
-    showDragHandle: true,
-    isScrollControlled: true,
-    useSafeArea: true,
-    builder: (context) => _TopicsEditor(c: c),
-  );
   Future<void> _openCampusPhotos() => Navigator.push<void>(
     context,
     MaterialPageRoute(
@@ -82,483 +75,201 @@ class _CommunityFeedState extends State<CommunityFeed> {
           c,
           photoOnly: true,
           submitGalleryPost: widget.submitGalleryPost,
+          postReview: widget.postReview,
         ),
       ),
     ),
   );
 
-  int _score(CommunityPost p) =>
-      (c.followedTags.contains(p.category.name) ? 1 : 0) +
-      (c.followedTags.contains('${p.category.name}/${p.subtag}') ? 3 : 0) +
-      widget.preferences.interests
-          .where(
-            (i) => '${p.subtag} ${p.title} ${p.body}'.toLowerCase().contains(
-              i.toLowerCase(),
-            ),
-          )
-          .length;
-  bool _matches(CommunityPost p) =>
-      c.followedTags.contains(p.category.name) ||
-      c.followedTags.contains('${p.category.name}/${p.subtag}') ||
-      widget.preferences.interests.any(
-        (i) => '${p.subtag} ${p.title} ${p.body}'.toLowerCase().contains(
-          i.toLowerCase(),
-        ),
-      );
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final categories = c.postCategories;
+    final category = categories.any((item) => item.id == _category)
+        ? _category
+        : null;
     final posts =
         c.visiblePosts
             .where(
               (p) =>
-                  (_category == null || p.category == _category) &&
-                  (_subtag == null || p.subtag == _subtag) &&
-                  '${p.title} ${p.body}'.toLowerCase().contains(_query) &&
-                  (!_forYou || _matches(p)),
+                  (category == null || c.schoolCategoryFor(p) == category) &&
+                  '${p.title} ${p.body}'.toLowerCase().contains(_query),
             )
             .toList()
-          ..sort(
-            (a, b) => _forYou && _score(a) != _score(b)
-                ? _score(b).compareTo(_score(a))
-                : b.at.compareTo(a.at),
-          );
-    final recommendations = recommendFor(c.school, widget.preferences);
+          ..sort((a, b) => b.at.compareTo(a.at));
+    final important = posts.where((post) => post.important);
+    final regular = posts.where((post) => !post.important);
+    final showExtras = category == null && _query.isEmpty;
     return ContentColumn(
+      padding: EdgeInsets.fromLTRB(20, 17, 20, widget.bottomPadding ?? 84),
       children: [
         Row(
           children: [
             Expanded(
-              child: TextField(
-                decoration: compassSearchDecoration(context, 'Search posts'),
-                onChanged: (value) =>
-                    setState(() => _query = value.trim().toLowerCase()),
+              child: Text(
+                'Community',
+                style: theme.textTheme.headlineLarge?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -.8,
+                ),
               ),
             ),
-            const SizedBox(width: 10),
-            IconButton.filledTonal(
-              tooltip: 'Create a post',
-              style: IconButton.styleFrom(
-                backgroundColor: colors.primaryContainer,
-                foregroundColor: colors.primary,
-                minimumSize: const Size.square(44),
+            IconButton(
+              tooltip: _searchOpen ? 'Close search' : 'Search posts',
+              onPressed: () => setState(() {
+                _searchOpen = !_searchOpen;
+                if (!_searchOpen) _query = '';
+              }),
+              icon: Icon(
+                _searchOpen ? CupertinoIcons.xmark : CupertinoIcons.search,
+                size: 20,
               ),
+            ),
+            if (categories.isNotEmpty || widget.onRefreshPhotos != null)
+              PopupMenuButton<String>(
+                tooltip: 'Post options',
+                icon: Icon(
+                  CupertinoIcons.line_horizontal_3_decrease_circle,
+                  size: 20,
+                  color: category == null ? null : colors.primary,
+                ),
+                onSelected: (value) {
+                  if (value == 'refresh') {
+                    unawaited(widget.onRefreshPhotos?.call());
+                  } else {
+                    setState(
+                      () => _category = value == 'all'
+                          ? null
+                          : value.substring(9),
+                    );
+                  }
+                },
+                itemBuilder: (_) => [
+                  if (categories.isNotEmpty) ...[
+                    CheckedPopupMenuItem(
+                      value: 'all',
+                      checked: category == null,
+                      child: const Text('All posts'),
+                    ),
+                    for (final item in categories)
+                      CheckedPopupMenuItem(
+                        value: 'category:${item.id}',
+                        checked: category == item.id,
+                        child: Text(item.name),
+                      ),
+                  ],
+                  if (widget.onRefreshPhotos != null)
+                    const PopupMenuItem(
+                      value: 'refresh',
+                      child: Text('Refresh posts'),
+                    ),
+                ],
+              ),
+            IconButton(
+              tooltip: 'Create a post',
+              color: colors.primary,
               onPressed: () => openPostComposer(
                 context,
                 c,
                 submitGalleryPost: widget.submitGalleryPost,
+                postReview: widget.postReview,
               ),
-              icon: const Icon(CupertinoIcons.square_pencil, size: 20),
+              icon: const Icon(CupertinoIcons.square_pencil, size: 22),
             ),
           ],
         ),
-        const SizedBox(height: 10),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: ChoiceChip(
-                  label: const Text('All'),
-                  selected: _category == null,
-                  onSelected: (_) => setState(() {
-                    _category = null;
-                    _subtag = null;
-                  }),
+        const SizedBox(height: 5),
+        Row(
+          children: [
+            for (final (label, onTap) in [
+              ('Calendar', widget.onOpenCalendar),
+              ('Campus photos', _openCampusPhotos),
+              ('Contact', widget.onOpenContact),
+            ])
+              Expanded(
+                child: TextButton(
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 2),
+                  ),
+                  onPressed: onTap,
+                  child: Text(label, textAlign: TextAlign.center),
                 ),
               ),
-              for (final category in PostCategory.values)
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: ChoiceChip(
-                    label: Text(category.label),
-                    selected: _category == category,
-                    onSelected: (_) => setState(() {
-                      _category = category;
-                      _subtag = null;
-                    }),
-                  ),
-                ),
-            ],
-          ),
+          ],
         ),
-        if (_category != null) ...[
-          const SizedBox(height: 8),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
+        const Divider(),
+        if (_searchOpen) ...[
+          const SizedBox(height: 12),
+          TextField(
+            autofocus: true,
+            decoration: compassSearchDecoration(context, 'Search posts'),
+            onChanged: (value) =>
+                setState(() => _query = value.trim().toLowerCase()),
+          ),
+        ],
+        if (important.isNotEmpty) ...[
+          const SizedBox(height: 22),
+          Padding(
+            padding: const EdgeInsets.only(left: 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (final tag in _category!.subtags)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: FilterChip(
-                      label: Text(tag),
-                      selected: _subtag == tag,
-                      onSelected: (_) =>
-                          setState(() => _subtag = _subtag == tag ? null : tag),
+                Row(
+                  children: [
+                    Icon(
+                      CupertinoIcons.pin_fill,
+                      size: 15,
+                      color: colors.primary,
                     ),
-                  ),
+                    const SizedBox(width: 7),
+                    Text('Important', style: theme.textTheme.titleMedium),
+                  ],
+                ),
+                for (final post in important)
+                  PostTile(community: c, post: post, showPriority: false),
               ],
             ),
           ),
         ],
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Flexible(
-              child: CupertinoSlidingSegmentedControl<bool>(
-                groupValue: _forYou,
-                backgroundColor: colors.surfaceContainerLow,
-                thumbColor: colors.surface,
-                padding: const EdgeInsets.all(3),
-                children: const {
-                  false: Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 13, vertical: 6),
-                    child: Text('Latest'),
-                  ),
-                  true: Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 13, vertical: 6),
-                    child: Text('For you'),
-                  ),
-                },
-                onValueChanged: (value) {
-                  if (value != null) setState(() => _forYou = value);
-                },
-              ),
-            ),
-            const Spacer(),
-            if (_forYou)
-              IconButton(
-                tooltip: 'Choose post topics',
-                onPressed: _topics,
-                icon: const Icon(CupertinoIcons.slider_horizontal_3),
-              ),
-          ],
-        ),
-        const SizedBox(height: 18),
-        if (!_forYou &&
-            _category == null &&
-            _query.isEmpty &&
-            widget.newcomerSection != null)
-          widget.newcomerSection!,
-        if ((!_forYou && _category == null && _query.isEmpty) ||
-            _category == PostCategory.gallery) ...[
-          Material(
-            color: colors.surfaceContainerLow,
-            borderRadius: BorderRadius.circular(14),
-            clipBehavior: Clip.antiAlias,
-            child: ListTile(
-              leading: Icon(
-                CupertinoIcons.photo_on_rectangle,
-                color: colors.primary,
-                size: 20,
-              ),
-              title: const Text('Campus photos'),
-              trailing: const Icon(CupertinoIcons.chevron_right, size: 15),
-              onTap: _openCampusPhotos,
-            ),
-          ),
-          const SizedBox(height: 8),
-        ],
-        if (_forYou) ...[
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              TextButton.icon(
-                onPressed: _topics,
-                icon: const Icon(Icons.tag_rounded, size: 18),
-                label: const Text('Post topics'),
-              ),
-              TextButton.icon(
-                onPressed: () => editStudentPreferences(
-                  context,
-                  c.school,
-                  widget.preferences,
-                  widget.onSavePreferences,
-                ),
-                icon: const Icon(Icons.interests_outlined, size: 18),
-                label: const Text('Interests'),
-              ),
-            ],
-          ),
-          if (c.followedTags.isEmpty && widget.preferences.interests.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 36),
-              child: Column(
-                children: [
-                  Text(
-                    'Make this feed yours',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                  const SizedBox(height: 20),
-                  FilledButton(
-                    onPressed: _topics,
-                    child: const Text('Choose topics'),
-                  ),
-                ],
-              ),
-            ),
-        ],
-        if (posts.isEmpty &&
-            (!_forYou ||
-                c.followedTags.isNotEmpty ||
-                widget.preferences.interests.isNotEmpty))
+        const SizedBox(height: 22),
+        Text('Regular posts', style: theme.textTheme.titleMedium),
+        if (regular.isEmpty)
           const Padding(
-            padding: EdgeInsets.symmetric(vertical: 40),
-            child: Text('No posts match yet.'),
+            padding: EdgeInsets.symmetric(vertical: 24),
+            child: Text('No regular posts match yet.'),
           ),
-        if (posts.any((p) => p.important)) ...[
+        for (final post in regular) PostTile(community: c, post: post),
+        if (showExtras) ...[
           const SizedBox(height: 20),
-          Text('Important', style: Theme.of(context).textTheme.titleSmall),
-          for (final post in posts.where((p) => p.important))
-            PostTile(community: c, post: post, showPriority: false),
-        ],
-        for (final post in posts.where((p) => !p.important))
-          PostTile(community: c, post: post),
-        if (!_forYou && _category == null && _query.isEmpty) ...[
-          const SizedBox(height: 16),
-          if (c.school.clubs.isNotEmpty)
-            ActivitySpotlightCard(
-              title: 'Clubs',
-              activity: spotlightActivity(c.school.clubs, c.school.id),
-              allLabel: 'All clubs',
-              onOpenAll: () => openActivityDirectory(
-                context,
-                school: c.school,
-                community: c,
-                friendIds: widget.friendIds,
-                onAddFriend: widget.onAddFriend,
-                clubs: true,
-              ),
-              onOpenActivity: () => openActivityDetail(
-                context,
-                school: c.school,
-                community: c,
-                activity: spotlightActivity(c.school.clubs, c.school.id),
-                friendIds: widget.friendIds,
-                onAddFriend: widget.onAddFriend,
-                club: true,
-              ),
+          ?widget.newcomerSection,
+          if (c.school.clubs.isNotEmpty || c.school.events.isNotEmpty)
+            Wrap(
+              children: [
+                if (c.school.clubs.isNotEmpty)
+                  TextButton(
+                    onPressed: () => _openActivities(clubs: true),
+                    child: const Text('Clubs'),
+                  ),
+                if (c.school.events.isNotEmpty)
+                  TextButton(
+                    onPressed: () => _openActivities(clubs: false),
+                    child: const Text('Events'),
+                  ),
+              ],
             ),
-          if (c.school.events.isNotEmpty) ...[
-            const SizedBox(height: 20),
-            ActivitySpotlightCard(
-              title: 'Events',
-              activity: spotlightActivity(c.school.events, c.school.id),
-              allLabel: 'All events',
-              onOpenAll: () => openActivityDirectory(
-                context,
-                school: c.school,
-                community: c,
-                friendIds: widget.friendIds,
-                onAddFriend: widget.onAddFriend,
-                clubs: false,
-              ),
-              onOpenActivity: () => openActivityDetail(
-                context,
-                school: c.school,
-                community: c,
-                activity: spotlightActivity(c.school.events, c.school.id),
-                friendIds: widget.friendIds,
-                onAddFriend: widget.onAddFriend,
-                club: false,
-              ),
-            ),
-          ],
-          const SizedBox(height: 12),
-        ],
-        if (_forYou && recommendations.peers.isNotEmpty) ...[
-          const SizedBox(height: 32),
-          Text(
-            'People you might know',
-            style: Theme.of(context).textTheme.titleLarge,
-          ),
-          const SizedBox(height: 12),
-          for (final m in recommendations.peers)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: StudentAvatar(name: m.item.name),
-              title: Text(m.item.name),
-              subtitle: Text(m.sharedInterests.join(' · ')),
-            ),
-        ],
-        if (_forYou) ...[
-          const SizedBox(height: 24),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Clubs',
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-              ),
-              TextButton(
-                key: const ValueKey('for-you-all-clubs'),
-                onPressed: () => openActivityDirectory(
-                  context,
-                  school: c.school,
-                  community: c,
-                  friendIds: widget.friendIds,
-                  onAddFriend: widget.onAddFriend,
-                  clubs: true,
-                ),
-                child: const Text('All clubs'),
-              ),
-            ],
-          ),
-          if (recommendations.clubs.isEmpty)
-            const Padding(
-              padding: EdgeInsets.only(bottom: 12),
-              child: Text(
-                'No clubs match. Try another interest or meetup time.',
-              ),
-            )
-          else
-            for (final m in recommendations.clubs)
-              ListTile(
-                key: ValueKey('for-you-club-${m.item.id}'),
-                contentPadding: EdgeInsets.zero,
-                title: Text(m.item.title),
-                subtitle: Text(m.sharedInterests.join(' · ')),
-                trailing: const Icon(Icons.chevron_right_rounded),
-                onTap: () => openActivityDetail(
-                  context,
-                  school: c.school,
-                  community: c,
-                  activity: m.item,
-                  friendIds: widget.friendIds,
-                  onAddFriend: widget.onAddFriend,
-                  club: true,
-                ),
-              ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Events',
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-              ),
-              TextButton(
-                key: const ValueKey('for-you-all-events'),
-                onPressed: () => openActivityDirectory(
-                  context,
-                  school: c.school,
-                  community: c,
-                  friendIds: widget.friendIds,
-                  onAddFriend: widget.onAddFriend,
-                  clubs: false,
-                ),
-                child: const Text('All events'),
-              ),
-            ],
-          ),
-          if (recommendations.events.isEmpty)
-            const Text('No events match. Try another interest or meetup time.')
-          else
-            for (final m in recommendations.events)
-              ListTile(
-                key: ValueKey('for-you-event-${m.item.id}'),
-                contentPadding: EdgeInsets.zero,
-                title: Text(m.item.title),
-                subtitle: Text(m.sharedInterests.join(' · ')),
-                trailing: const Icon(Icons.chevron_right_rounded),
-                onTap: () => openActivityDetail(
-                  context,
-                  school: c.school,
-                  community: c,
-                  activity: m.item,
-                  friendIds: widget.friendIds,
-                  onAddFriend: widget.onAddFriend,
-                  club: false,
-                ),
-              ),
         ],
       ],
     );
   }
-}
 
-class _TopicsEditor extends StatefulWidget {
-  const _TopicsEditor({required this.c});
-  final CommunityController c;
-  @override
-  State<_TopicsEditor> createState() => _TopicsEditorState();
-}
-
-class _TopicsEditorState extends State<_TopicsEditor> {
-  late final Set<String> _selected = {...widget.c.followedTags};
-  bool _busy = false;
-  @override
-  Widget build(BuildContext context) => SingleChildScrollView(
-    child: Padding(
-      padding: EdgeInsets.fromLTRB(
-        24,
-        12,
-        24,
-        MediaQuery.viewInsetsOf(context).bottom + 24,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            'Your post topics',
-            style: Theme.of(context).textTheme.headlineMedium,
-          ),
-          const SizedBox(height: 24),
-          for (final category in PostCategory.values) ...[
-            Text(
-              category.label,
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final tag in ['All', ...category.subtags])
-                  FilterChip(
-                    label: Text(tag),
-                    selected: _selected.contains(
-                      tag == 'All' ? category.name : '${category.name}/$tag',
-                    ),
-                    onSelected: (v) => setState(() {
-                      final key = tag == 'All'
-                          ? category.name
-                          : '${category.name}/$tag';
-                      v ? _selected.add(key) : _selected.remove(key);
-                    }),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 20),
-          ],
-          FilledButton(
-            onPressed: _busy
-                ? null
-                : () async {
-                    setState(() => _busy = true);
-                    try {
-                      await widget.c.change(
-                        () => widget.c.followedTags = {..._selected},
-                      );
-                      if (context.mounted) Navigator.pop(context);
-                    } catch (_) {
-                      if (context.mounted) {
-                        showAppError(context, 'Could not save topics.');
-                        setState(() => _busy = false);
-                      }
-                    }
-                  },
-            child: const Text('Save topics'),
-          ),
-        ],
-      ),
-    ),
+  Future<void> _openActivities({required bool clubs}) => openActivityDirectory(
+    context,
+    school: c.school,
+    community: c,
+    friendIds: widget.friendIds,
+    onAddFriend: widget.onAddFriend,
+    clubs: clubs,
   );
 }
 
@@ -577,6 +288,7 @@ class PostTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = community;
+    final label = c.postCategoryName(post);
     final name = post.category == PostCategory.gallery
         ? galleryPostAttribution(c, post)
         : c.postAuthorName(post);
@@ -599,14 +311,10 @@ class PostTile extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(name, style: Theme.of(context).textTheme.titleMedium),
-                    const SizedBox(height: 2),
-                    Text(
-                      [
-                        post.category.label,
-                        if (post.subtag.isNotEmpty) post.subtag,
-                      ].join(' · '),
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
+                    if (label != null) ...[
+                      const SizedBox(height: 2),
+                      Text(label, style: Theme.of(context).textTheme.bodySmall),
+                    ],
                   ],
                 ),
               ),
@@ -732,7 +440,8 @@ class PostTile extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 12),
-          Row(
+          Wrap(
+            spacing: 4,
             children: [
               _PostAction(
                 tooltip: 'Comments',
@@ -745,18 +454,6 @@ class PostTile extends StatelessWidget {
                 icon: CupertinoIcons.bubble_left,
                 count: c.visibleReplies(post).length,
               ),
-              const Spacer(),
-              _PostAction(
-                tooltip: c.savedPosts.contains(post.id)
-                    ? 'Unsave post'
-                    : 'Save post',
-                onPressed: () => appSave(context, () => c.toggleSaved(post.id)),
-                icon: c.savedPosts.contains(post.id)
-                    ? CupertinoIcons.bookmark_fill
-                    : CupertinoIcons.bookmark,
-                selected: c.savedPosts.contains(post.id),
-              ),
-              const SizedBox(width: 4),
               _PostAction(
                 tooltip: c.likedPosts.contains(post.id)
                     ? 'Unlike post'
@@ -767,6 +464,14 @@ class PostTile extends StatelessWidget {
                     : CupertinoIcons.heart,
                 count: post.likes + (c.likedPosts.contains(post.id) ? 1 : 0),
                 selected: c.likedPosts.contains(post.id),
+              ),
+              _PostAction(
+                tooltip: c.savedPosts.contains(post.id) ? '取消收藏' : '收藏',
+                onPressed: () => appSave(context, () => c.toggleSaved(post.id)),
+                icon: c.savedPosts.contains(post.id)
+                    ? CupertinoIcons.bookmark_fill
+                    : CupertinoIcons.bookmark,
+                selected: c.savedPosts.contains(post.id),
               ),
             ],
           ),
@@ -1006,6 +711,7 @@ Future<void> openPostComposer(
   CommunityController c, {
   bool photoOnly = false,
   Future<void> Function(CommunityPost)? submitGalleryPost,
+  SchoolPostReview? postReview,
 }) => showModalBottomSheet<void>(
   context: context,
   isScrollControlled: true,
@@ -1016,6 +722,7 @@ Future<void> openPostComposer(
     c: c,
     photoOnly: photoOnly,
     submitGalleryPost: submitGalleryPost,
+    postReview: postReview,
   ),
 );
 
@@ -1024,16 +731,19 @@ class _PostComposer extends StatefulWidget {
     required this.c,
     required this.photoOnly,
     required this.submitGalleryPost,
+    required this.postReview,
   });
   final CommunityController c;
   final bool photoOnly;
   final Future<void> Function(CommunityPost)? submitGalleryPost;
+  final SchoolPostReview? postReview;
   @override
   State<_PostComposer> createState() => _PostComposerState();
 }
 
 class _PostComposerState extends State<_PostComposer> {
   static const _photoDraftKey = 'photoDraft';
+  late final _policy = widget.postReview?.watchRequired();
   late final Map<String, dynamic> _initialDraft = widget.photoOnly
       ? Map<String, dynamic>.from(
           widget.c.composerDraft[_photoDraftKey] as Map? ?? {},
@@ -1045,21 +755,18 @@ class _PostComposerState extends State<_PostComposer> {
   late final _body = TextEditingController(
     text: _initialDraft['body'] as String? ?? '',
   );
-  late PostCategory _category = widget.photoOnly
-      ? PostCategory.gallery
-      : PostCategory.values
-                .where((category) => category.name == _initialDraft['category'])
-                .firstOrNull ??
-            PostCategory.question;
-  late String _subtag = _category.subtags.contains(_initialDraft['subtag'])
-      ? _initialDraft['subtag'] as String
-      : _category.subtags.first;
+  late bool _photoPost =
+      widget.photoOnly || _initialDraft['category'] == 'gallery';
+  late String? _categoryId = _initialDraft['categoryId'] as String?;
+  PostCategory get _category =>
+      _photoPost ? PostCategory.gallery : PostCategory.other;
+  String get _subtag => _photoPost ? 'Campus' : '';
   late String _priority = _initialDraft['priority'] as String? ?? 'Normal';
   late String? _asked = _initialDraft['asked'] as String?;
   late String? _postId = _initialDraft['postId'] as String?;
   late bool _anonymous = _initialDraft['anonymous'] == true;
   bool _busy = false, _posted = false, _picking = false;
-  late List<String> _photos = List<String>.from(
+  late final List<String> _photos = List<String>.from(
     _initialDraft['photos'] as List? ?? [],
   );
 
@@ -1123,6 +830,7 @@ class _PostComposerState extends State<_PostComposer> {
       'title': _title.text,
       'body': _body.text,
       'category': _category.name,
+      'categoryId': _categoryId,
       'subtag': _subtag,
       'priority': _priority,
       'asked': _asked,
@@ -1155,8 +863,14 @@ class _PostComposerState extends State<_PostComposer> {
       );
       return;
     }
-    if (widget.c.moderation != null &&
-        (!communityTextAllowed(title) || !communityTextAllowed(body))) {
+    if (widget.c.school.isRegistered && widget.postReview == null) {
+      showAppError(
+        context,
+        'Connect to your school to review and send this post.',
+      );
+      return;
+    }
+    if (!postTextAllowed(title) || !postTextAllowed(body)) {
       showAppError(context, communityTextWarning);
       return;
     }
@@ -1172,14 +886,16 @@ class _PostComposerState extends State<_PostComposer> {
       );
       return;
     }
+    setState(() => _busy = true);
     final blocked =
         await TextModeration.blockReason(title) ??
         await TextModeration.blockReason(body);
+    if (!mounted) return;
     if (blocked != null) {
-      if (mounted) showAppError(context, blocked);
+      showAppError(context, blocked);
+      setState(() => _busy = false);
       return;
     }
-    setState(() => _busy = true);
     _draft?.cancel();
     final post = CommunityPost(
       id: _postId ??= widget.c.newId(),
@@ -1187,32 +903,44 @@ class _PostComposerState extends State<_PostComposer> {
       title: title.isEmpty ? 'Photo Gallery' : title,
       body: body,
       category: _category,
+      categoryId:
+          !_photoPost &&
+              widget.c.postCategories.any(
+                (category) => category.id == _categoryId,
+              )
+          ? _categoryId
+          : null,
       subtag: _subtag,
       at: DateTime.now(),
       anonymous: _anonymous,
       priority: _category == PostCategory.gallery ? 'Normal' : _priority,
-      askedPerson: _category == PostCategory.question ? _asked : null,
-      photos: List.of(_photos),
+      askedPerson: _photoPost ? null : _asked,
+      photos: _photoPost ? List.of(_photos) : const [],
       sharedGalleryMedia: submit != null,
     );
-    if (submit != null) {
-      try {
-        await _saveDraft();
+    final PostPublication result;
+    try {
+      await _saveDraft();
+      if (submit != null) {
         await submit(post);
-      } catch (_) {
-        if (mounted) {
-          showAppError(
-            context,
-            'Could not confirm the submission. Your draft is still here. Try again.',
-          );
-          setState(() => _busy = false);
-        }
-        return;
+        result = PostPublication.pending;
+      } else {
+        result =
+            await widget.postReview?.submit(post) ?? PostPublication.published;
       }
+    } catch (error) {
+      if (mounted) {
+        showAppError(
+          context,
+          'Could not confirm your post. Your draft is ready to retry.',
+        );
+        setState(() => _busy = false);
+      }
+      return;
     }
     try {
       await widget.c.change(() {
-        if (submit == null) {
+        if (result == PostPublication.published) {
           widget.c.posts = [
             post,
             ...widget.c.posts.where((previous) => previous.id != post.id),
@@ -1221,24 +949,26 @@ class _PostComposerState extends State<_PostComposer> {
         _replaceDraft({});
       });
       _posted = true;
-      if (mounted) {
-        if (submit != null) {
-          ScaffoldMessenger.of(context)
-            ..hideCurrentSnackBar()
-            ..showSnackBar(
-              const SnackBar(content: Text('Photos submitted for review.')),
-            );
-        }
-        Navigator.pop(context);
+      if (!mounted) return;
+      if (result != PostPublication.published) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                result == PostPublication.rejected
+                    ? 'This post was not approved.'
+                    : submit != null
+                    ? 'Photos submitted for review.'
+                    : 'Post submitted for review.',
+              ),
+            ),
+          );
       }
+      Navigator.pop(context);
     } catch (_) {
       if (mounted) {
-        showAppError(
-          context,
-          submit == null
-              ? 'Could not save the post. Try fewer or smaller photos.'
-              : 'Photos were submitted, but this device could not clear the draft.',
-        );
+        showAppError(context, 'Could not clear this draft. You can retry.');
         setState(() => _busy = false);
       }
     }
@@ -1274,21 +1004,29 @@ class _PostComposerState extends State<_PostComposer> {
                     style: theme.textTheme.titleLarge,
                   ),
                 ),
-                FilledButton(
-                  onPressed: _busy || _picking ? null : _post,
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size(0, 38),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 8,
-                    ),
-                    shape: const StadiumBorder(),
-                  ),
-                  child: Text(
-                    reviewing
-                        ? (_busy ? 'Submitting…' : 'Submit for review')
-                        : (_busy ? 'Saving…' : 'Post'),
-                  ),
+                StreamBuilder<bool>(
+                  stream: _policy,
+                  builder: (context, snapshot) {
+                    final needsReview = reviewing || snapshot.data == true;
+                    return FilledButton(
+                      onPressed: _busy || _picking ? null : _post,
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(0, 38),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
+                        shape: const StadiumBorder(),
+                      ),
+                      child: Text(
+                        _busy
+                            ? 'Checking…'
+                            : needsReview
+                            ? 'Submit for review'
+                            : 'Post',
+                      ),
+                    );
+                  },
                 ),
               ],
             ),
@@ -1306,37 +1044,39 @@ class _PostComposerState extends State<_PostComposer> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (!widget.photoOnly)
-                      DropdownButtonFormField<PostCategory>(
-                        initialValue: _category,
+                    if (!_photoPost && widget.c.postCategories.isNotEmpty) ...[
+                      DropdownButtonFormField<String>(
+                        isExpanded: true,
+                        initialValue:
+                            widget.c.postCategories.any(
+                              (category) => category.id == _categoryId,
+                            )
+                            ? _categoryId
+                            : '',
                         decoration: _optionDecoration('Category'),
                         items: [
-                          for (final c in PostCategory.values)
-                            DropdownMenuItem(value: c, child: Text(c.label)),
+                          const DropdownMenuItem(
+                            value: '',
+                            child: Text('Uncategorized'),
+                          ),
+                          for (final category in widget.c.postCategories)
+                            DropdownMenuItem(
+                              value: category.id,
+                              child: Text(category.name),
+                            ),
                         ],
-                        onChanged: _busy || _picking
+                        onChanged: _busy
                             ? null
-                            : (v) => setState(() {
-                                _category = v!;
-                                _subtag = v.subtags.first;
-                                if (v != PostCategory.gallery) _photos = [];
+                            : (value) {
+                                setState(
+                                  () =>
+                                      _categoryId = value == '' ? null : value,
+                                );
                                 _scheduleDraft();
-                              }),
+                              },
                       ),
-                    if (!widget.photoOnly) const SizedBox(height: 12),
-                    DropdownButtonFormField<String>(
-                      key: ValueKey(_category),
-                      initialValue: _subtag,
-                      decoration: _optionDecoration('Subtag'),
-                      items: [
-                        for (final tag in _category.subtags)
-                          DropdownMenuItem(value: tag, child: Text(tag)),
-                      ],
-                      onChanged: _busy
-                          ? null
-                          : (v) => setState(() => _subtag = v!),
-                    ),
-                    const SizedBox(height: 16),
+                      const SizedBox(height: 12),
+                    ],
                     TextField(
                       controller: _title,
                       maxLength: 140,
@@ -1361,7 +1101,21 @@ class _PostComposerState extends State<_PostComposer> {
                             : 'Message',
                       ),
                     ),
-                    if (_category == PostCategory.gallery) ...[
+                    if (!widget.photoOnly)
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: FilterChip(
+                          label: const Text('Campus photos'),
+                          selected: _photoPost,
+                          onSelected: _busy || _picking
+                              ? null
+                              : (selected) {
+                                  setState(() => _photoPost = selected);
+                                  _scheduleDraft();
+                                },
+                        ),
+                      ),
+                    if (_photoPost) ...[
                       Wrap(
                         spacing: 8,
                         runSpacing: 8,
@@ -1428,7 +1182,8 @@ class _PostComposerState extends State<_PostComposer> {
                             : (v) => setState(() => _priority = v!),
                       ),
                     ],
-                    if (_category == PostCategory.question) ...[
+                    if (!_photoPost &&
+                        widget.c.school.classmates.isNotEmpty) ...[
                       const SizedBox(height: 16),
                       DropdownButtonFormField<String>(
                         initialValue: _asked,

@@ -45,7 +45,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('Add friend searches classmates and opens the saved contact', (
+  testWidgets('Contact searches classmates and opens a direct conversation', (
     tester,
   ) async {
     createCommunity();
@@ -56,18 +56,13 @@ void main() {
       ),
     );
     await showChat(tester, friends);
-    await tester.tap(find.text('Add friend'));
+    await tester.tap(find.byTooltip('Contact'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), classmate.name);
     await tester.pumpAndSettle();
-    final row = find.widgetWithText(ListTile, classmate.name);
-    await tester.tap(
-      find.descendant(of: row, matching: find.text('Add friend')),
-    );
+    await tester.tap(find.byTooltip('Message ${classmate.name}'));
     await tester.pumpAndSettle();
-    expect(friends, {classmate.id});
-    await tester.tap(find.descendant(of: row, matching: find.text('Message')));
-    await tester.pumpAndSettle();
+    expect(friends, isEmpty);
     expect(find.byType(ConversationPage), findsOneWidget);
     expect(
       community.threads.where(

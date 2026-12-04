@@ -32,6 +32,7 @@ void main() {
     Brightness brightness = Brightness.light,
     Size size = const Size(320, 700),
     VoidCallback? onAddFriend,
+    List<SchoolChatRoom> rooms = const [],
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -45,6 +46,7 @@ void main() {
           body: SchoolChatPage(
             friends: friends,
             chat: chat,
+            rooms: rooms,
             onAddFriend: onAddFriend ?? () {},
           ),
         ),
@@ -65,6 +67,30 @@ void main() {
 
   Finder getComposer() => find.byType(TextField);
 
+  testWidgets(
+    'school and grade chats are available without direct conversations',
+    (tester) async {
+      final chat = _ChatFixture();
+      await showChat(
+        tester,
+        const _FriendsFixture([]),
+        chat,
+        rooms: SchoolChatRoom.forStudent('Alderline', 11),
+      );
+      expect(find.text('Alderline'), findsOneWidget);
+      expect(find.text('Grade 11'), findsOneWidget);
+      expect(find.text('Grade 10'), findsNothing);
+      await tester.tap(find.text('Grade 11'));
+      await tester.pumpAndSettle();
+      expect(chat.opened, ['campus:grade-11']);
+      await tester.enterText(getComposer(), 'See you after school.');
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send message'));
+      await tester.pumpAndSettle();
+      expect(chat.attempts.single.peerId, 'campus:grade-11');
+    },
+  );
+
   testWidgets('shows only accepted accounts and scopes a chat to that friend', (
     tester,
   ) async {
@@ -78,7 +104,7 @@ void main() {
     );
     expect(find.text('Jordan Lee'), findsOneWidget);
     expect(find.text('Morgan Chen'), findsNothing);
-    await tester.tap(find.text('Add friend'));
+    await tester.tap(find.byTooltip('Contact'));
     expect(addFriendOpened, isTrue);
     await openConversation(tester);
     expect(chat.opened, ['jordan']);
@@ -96,10 +122,7 @@ void main() {
       brightness: Brightness.dark,
       size: const Size(1280, 720),
     );
-    expect(
-      find.text('Your friends appear here after accepting a request.'),
-      findsOneWidget,
-    );
+    expect(find.text('Open Contact to start a conversation.'), findsOneWidget);
     expect(find.text('Morgan Chen'), findsNothing);
     expect(tester.takeException(), isNull);
   });

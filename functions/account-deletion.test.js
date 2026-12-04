@@ -41,6 +41,9 @@ test('account deletion clears fixtures, preserves other users and confirms compl
         [`platformAdmins/${uid}`]: { email },
         [`${schoolPath}/directory/${uid}`]: { name: 'Student' },
         [`${schoolPath}/photoSubmissions/pending-album`]: { authorId: uid, status: 'pending' },
+        [`${schoolPath}/postSubmissions/pending-post`]: { authorId: uid, status: 'pending' },
+        [`${schoolPath}/groupChats/school/messages/mine`]: { senderId: uid, text: 'A school group message' },
+        [`${schoolPath}/groupChats/grade-11/messages/mine`]: { senderId: uid, text: 'A grade group message' },
         [`${schoolPath}/moderationReports/about`]: { targetUid: uid, reporterId: other },
         [`${schoolPath}/moderationReports/by`]: { targetUid: other, reporterId: uid },
         [myPost]: { authorId: uid },
@@ -53,6 +56,7 @@ test('account deletion clears fixtures, preserves other users and confirms compl
         [`users/${other}`]: { schoolId: 'review-fixture' },
         [otherPost]: { authorId: other },
         [`${otherPost}/replies/other-comment`]: { authorId: other },
+        [`${schoolPath}/groupChats/school/messages/other`]: { senderId: other, text: 'A classmate message' },
       };
       const batch = database.batch();
       for (const [path, data] of Object.entries({ ...erase, ...keep })) {

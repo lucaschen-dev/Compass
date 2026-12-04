@@ -12,10 +12,19 @@ final _abusiveText = RegExp(
 
 bool communityTextAllowed(String text) => !_abusiveText.hasMatch(text);
 
+// Keep the public-post vocabulary in sync with postTextOk in firestore.rules.
+final _postVocabulary = RegExp(
+  r'\b(fuck|fucks|fucked|fucking|motherfucker|bullshit|asshole|bitch|kys)\b|去死吧|你去死|杀了你|操你妈|草你妈|傻逼',
+  caseSensitive: false,
+);
+
+bool postTextAllowed(String text) =>
+    communityTextAllowed(text) && !_postVocabulary.hasMatch(text);
+
 const communityTextWarning =
     'Remove threatening or abusive language before sending.';
 
-enum ReportKind { post, comment, message }
+enum ReportKind { post, comment, message, groupMessage }
 
 enum ReportReason {
   harassment('Harassment or bullying'),
@@ -40,6 +49,9 @@ class SchoolReportTarget {
   SchoolReportTarget.message(String uid, String peerId, this.contentId)
     : kind = ReportKind.message,
       parentId = ([uid, peerId]..sort()).join(':');
+
+  const SchoolReportTarget.groupMessage(this.parentId, this.contentId)
+    : kind = ReportKind.groupMessage;
 
   final ReportKind kind;
   final String parentId, contentId;
@@ -175,6 +187,12 @@ class FirebaseSchoolModeration extends SchoolModeration {
             .doc(target.parentId)
             .collection('messages')
             .doc(target.contentId),
+      ReportKind.groupMessage =>
+        _school
+            .collection('groupChats')
+            .doc(target.parentId)
+            .collection('messages')
+            .doc(target.contentId),
     };
     final report = _school.collection('moderationReports').doc();
     await firestore
@@ -184,7 +202,9 @@ class FirebaseSchoolModeration extends SchoolModeration {
           if (data == null) {
             throw StateError('This content is no longer available.');
           }
-          final message = target.kind == ReportKind.message;
+          final message =
+              target.kind == ReportKind.message ||
+              target.kind == ReportKind.groupMessage;
           transaction.set(report, {
             'kind': target.kind.name,
             'parentId': target.parentId,

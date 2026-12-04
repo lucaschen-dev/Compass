@@ -113,15 +113,11 @@ class FirestoreGateway {
     ).set({...payload, 'updatedAt': FieldValue.serverTimestamp()});
   }
 
-  Future<void> saveProfile({
-    required String uid,
-    required String name,
-    required int grade,
-  }) => _user(uid).set({
-    'name': name,
-    'grade': grade,
-    'updatedAt': FieldValue.serverTimestamp(),
-  }, SetOptions(merge: true));
+  Future<void> saveProfile({required String uid, required String name}) =>
+      _user(uid).set({
+        'name': name,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
 
   Future<List<CommunityPost>> fetchPosts(String schoolId, String uid) async {
     final snap = await _posts(schoolId).get();
@@ -268,11 +264,7 @@ class FirestoreGateway {
   ) async {
     final profile = delta.profile;
     if (profile != null && profile.name.trim().length >= 2) {
-      await saveProfile(
-        uid: uid,
-        name: profile.name.trim(),
-        grade: profile.grade,
-      );
+      await saveProfile(uid: uid, name: profile.name.trim());
     }
     final authorName =
         delta.upsertReplies.isNotEmpty ||

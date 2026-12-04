@@ -5,15 +5,19 @@ import 'package:flutter/services.dart';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 
 import 'app_ui.dart';
+import 'chat_attachments.dart';
 import 'chat_components.dart';
 import 'chat_friend_directory.dart';
 import 'chat_reply_gesture.dart';
 import 'community_models.dart';
+import 'data/school_chat_repository.dart'
+    show SchoolChatRoom, schoolChatPhotoLimit;
 import 'moderation/text_moderation.dart';
 import 'school_demo.dart';
+import 'school_group_ui.dart';
 
 export 'chat_friend_directory.dart'
-    show isBlockedClassmate, openSchoolFriendDirectory;
+    show isBlockedClassmate, openDemoContactDirectory;
 
 class DemoChatPage extends StatefulWidget {
   const DemoChatPage({
@@ -22,7 +26,6 @@ class DemoChatPage extends StatefulWidget {
     required this.school,
     required this.friendIds,
     required this.onAddFriend,
-    this.navigation,
     this.onClose,
     this.initialConversation,
     this.onSelectConversation,
@@ -31,7 +34,6 @@ class DemoChatPage extends StatefulWidget {
   final DemoSchool school;
   final Set<String> friendIds;
   final Future<void> Function(String) onAddFriend;
-  final Widget? navigation;
   final VoidCallback? onClose;
   final String? initialConversation;
   final ValueChanged<String>? onSelectConversation;
@@ -44,30 +46,68 @@ class _DemoChatPageState extends State<DemoChatPage> {
   late String? _selection = widget.initialConversation;
   bool _split = false;
 
-  Future<void> _addFriend() => openSchoolFriendDirectory(
-    context,
-    school: widget.school,
-    friendIds: widget.friendIds,
-    onAddFriend: widget.onAddFriend,
-    isBlocked: (id) => isBlockedClassmate(widget.community, id),
-    onMessage: _messageFriend,
+  List<SchoolChatRoom> get _rooms => SchoolChatRoom.forStudent(
+    widget.school.name,
+    widget.community.profile.grade,
   );
 
-  Future<void> _messageFriend(DemoPerson person) async {
-    final chat = await _openOrCreateDirectChat(widget.community, person);
-    if (mounted) _open(chat);
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final community = widget.community;
+      final known = community.threads.map((thread) => thread.id).toSet();
+      final missing = _rooms.where((room) => !known.contains(room.id)).toList();
+      final names = {for (final room in _rooms) room.id: room.name};
+      if (missing.isEmpty &&
+          !community.threads.any(
+            (thread) =>
+                names.containsKey(thread.id) && names[thread.id] != thread.name,
+          )) {
+        return;
+      }
+      await appSave(
+        context,
+        () => community.change(() {
+          community.threads = [
+            for (final thread in community.threads)
+              names.containsKey(thread.id)
+                  ? thread.copyWith(name: names[thread.id])
+                  : thread,
+            for (final room in missing)
+              ChatThread(
+                id: room.id,
+                name: room.name,
+                members: const ['me'],
+                group: true,
+                messages: const [],
+              ),
+          ];
+        }),
+      );
+    });
   }
+
+  Future<void> _openContacts() => openDemoContactDirectory(
+    context,
+    community: widget.community,
+    onMessage: (person) async {
+      final chat = await openOrCreateDemoChat(
+        widget.community,
+        person.uid,
+        person.name,
+      );
+      if (mounted) _open(chat);
+    },
+  );
 
   Future<void> _new() => showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
     showDragHandle: true,
-    builder: (_) => _NewChat(
-      c: widget.community,
-      onOpen: _open,
-      onAddFriend: widget.onAddFriend,
-    ),
+    builder: (_) => _NewChat(c: widget.community, onOpen: _open),
   );
   void _open(ChatThread t) {
     if (_split) {
@@ -84,6 +124,28 @@ class _DemoChatPageState extends State<DemoChatPage> {
   Future<void> _actions(BuildContext anchor, ChatThread t) => showChatActions(
     anchor,
     actions: [
+      if (t.ownerId == 'me')
+        (
+          label: 'Rename group',
+          icon: CupertinoIcons.pencil,
+          run: () async {
+            final name = await askChatGroupName(
+              context,
+              'Rename group',
+              name: t.name,
+            );
+            if (name != null && mounted) {
+              await appSave(
+                context,
+                () => _changeThread(
+                  widget.community,
+                  t.id,
+                  (thread) => thread.copyWith(name: name),
+                ),
+              );
+            }
+          },
+        ),
       for (final action in [
         (label: t.pinned ? 'Unpin' : 'Pin', icon: CupertinoIcons.pin, value: 0),
         (
@@ -126,17 +188,32 @@ class _DemoChatPageState extends State<DemoChatPage> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.community,
     builder: (context, _) {
-      final ordered = [...widget.community.threads]
-        ..sort((a, b) {
-          if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
-          final aDate = a.messages.lastOrNull?.at;
-          final bDate = b.messages.lastOrNull?.at;
-          if (aDate == null) {
-            return bDate == null ? a.name.compareTo(b.name) : 1;
-          }
-          if (bDate == null) return -1;
-          return bDate.compareTo(aDate);
-        });
+      final roomOrder = _rooms.map((room) => room.id).toList();
+      final ordered =
+          widget.community.threads
+              .where(
+                (thread) =>
+                    SchoolChatRoom.roomId(thread.id) == null ||
+                    roomOrder.contains(thread.id),
+              )
+              .toList()
+            ..sort((a, b) {
+              final aRoom = roomOrder.indexOf(a.id);
+              final bRoom = roomOrder.indexOf(b.id);
+              if (aRoom >= 0 || bRoom >= 0) {
+                if (aRoom < 0) return 1;
+                if (bRoom < 0) return -1;
+                return aRoom.compareTo(bRoom);
+              }
+              if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
+              final aDate = a.messages.lastOrNull?.at;
+              final bDate = b.messages.lastOrNull?.at;
+              if (aDate == null) {
+                return bDate == null ? a.name.compareTo(b.name) : 1;
+              }
+              if (bDate == null) return -1;
+              return bDate.compareTo(aDate);
+            });
       final threads = ordered.where((thread) {
         if (_filter == 'Archived' ? !thread.archived : thread.archived) {
           return false;
@@ -154,11 +231,18 @@ class _DemoChatPageState extends State<DemoChatPage> {
       final selected =
           ordered.where((thread) => thread.id == _selection).firstOrNull ??
           ordered
+              .where(
+                (thread) =>
+                    !thread.archived &&
+                    !thread.left &&
+                    SchoolChatRoom.roomId(thread.id) == null,
+              )
+              .firstOrNull ??
+          ordered
               .where((thread) => !thread.archived && !thread.left)
               .firstOrNull;
       return ChatWorkspace(
-        navigation: widget.navigation,
-        insetTitleBar: widget.onClose != null,
+        insetTitleBar: widget.onClose != null && usesMacChatLayout,
         detail: selected == null
             ? null
             : ConversationPage(
@@ -175,7 +259,7 @@ class _DemoChatPageState extends State<DemoChatPage> {
             children: [
               ChatInboxHeader(
                 split: split,
-                onAddFriend: _addFriend,
+                onAddFriend: _openContacts,
                 onCompose: _new,
                 onClose: widget.onClose,
                 onSearch: (value) =>
@@ -206,6 +290,7 @@ class _DemoChatPageState extends State<DemoChatPage> {
                           return ChatThreadRow(
                             key: ValueKey(t.id),
                             name: t.name,
+                            group: t.group,
                             preview: t.draft.isNotEmpty
                                 ? 'Draft: ${t.draft}'
                                 : t.left
@@ -243,19 +328,20 @@ Future<void> _changeThread(
   ];
 });
 
-Future<ChatThread> _openOrCreateDirectChat(
+Future<ChatThread> openOrCreateDemoChat(
   CommunityController community,
-  DemoPerson person,
+  String uid,
+  String name,
 ) async {
   final existing = community.threads
-      .where((thread) => !thread.group && thread.members.contains(person.id))
+      .where((thread) => !thread.group && thread.members.contains(uid))
       .firstOrNull;
   if (existing != null) return existing;
 
   final thread = ChatThread(
-    id: 'direct-${person.id}',
-    name: person.name,
-    members: ['me', person.id],
+    id: 'direct-$uid',
+    name: name,
+    members: ['me', uid],
     messages: [],
   );
   await community.change(() {
@@ -267,10 +353,9 @@ Future<ChatThread> _openOrCreateDirectChat(
 }
 
 class _NewChat extends StatefulWidget {
-  const _NewChat({required this.c, required this.onOpen, this.onAddFriend});
+  const _NewChat({required this.c, required this.onOpen});
   final CommunityController c;
   final ValueChanged<ChatThread> onOpen;
-  final Future<void> Function(String)? onAddFriend;
   @override
   State<_NewChat> createState() => _NewChatState();
 }
@@ -302,8 +387,7 @@ class _NewChatState extends State<_NewChat> {
     try {
       final ChatThread thread;
       if (person != null) {
-        await widget.onAddFriend?.call(person.id);
-        thread = await _openOrCreateDirectChat(widget.c, person);
+        thread = await openOrCreateDemoChat(widget.c, person.id, person.name);
       } else {
         thread = ChatThread(
           id: 'group-${widget.c.newId()}',
@@ -311,6 +395,7 @@ class _NewChatState extends State<_NewChat> {
           members: ['me', ...members],
           messages: [],
           group: true,
+          ownerId: 'me',
         );
         await widget.c.change(
           () => widget.c.threads = [...widget.c.threads, thread],
@@ -436,7 +521,7 @@ class _ConversationPageState extends State<ConversationPage> {
   String? _replyTo, _photo, _enteringMessage;
   ChatMessage? _editing;
   ({TextEditingValue draft, String? reply, String? photo})? _beforeEdit;
-  bool _busy = false;
+  bool _busy = false, _pickingPhoto = false;
   Timer? _draft;
   ChatThread get thread =>
       widget.c.threads.firstWhere((t) => t.id == widget.threadId);
@@ -924,7 +1009,7 @@ class _ConversationPageState extends State<ConversationPage> {
     final theme = Theme.of(context);
     final own = message.authorId == 'me';
     final reaction = message.reaction ?? '';
-    final showReactionBelow = !usesMacChatLauncher && reaction.isNotEmpty;
+    final showReactionBelow = !usesMacChatLayout && reaction.isNotEmpty;
     final above = _joined(earlier, message);
     final below = _joined(message, later);
     final time = message.at.toLocal();
@@ -954,51 +1039,58 @@ class _ConversationPageState extends State<ConversationPage> {
                   ),
                 ),
               ),
-            if (message.unsent)
+            if (thread.group && !own && !above && !message.unsent)
               Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
+                padding: const EdgeInsets.fromLTRB(7, 3, 7, 3),
                 child: Text(
-                  'Message unsent',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    fontStyle: FontStyle.italic,
-                  ),
-                ),
-              )
-            else ...[
-              if (thread.group && !own && !above)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(7, 3, 7, 3),
-                  child: Text(
-                    widget.c.authorName(message.authorId),
-                    style: theme.textTheme.bodySmall,
-                  ),
-                ),
-              ChatBubble(
-                own: own,
-                joinedAbove: above,
-                joinedBelow: below,
-                reactions: [if (reaction.isNotEmpty) reaction],
-                quote: message.replyTo == null
-                    ? null
-                    : ChatQuote(
-                        name: quoted == null
-                            ? 'Reply'
-                            : widget.c.authorName(quoted.authorId),
-                        text: quoted == null
-                            ? 'Earlier message'
-                            : _demoMessagePreview(quoted),
-                      ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (message.photo case final photo?) ChatPhoto(data: photo),
-                    if (message.text.isNotEmpty)
-                      Text(message.text, style: chatMessageStyle(context, own)),
-                  ],
+                  widget.c.authorName(message.authorId),
+                  style: theme.textTheme.bodySmall,
                 ),
               ),
-            ],
+            chatMessageChange(
+              context,
+              own: own,
+              unsent: message.unsent,
+              child: message.unsent
+                  ? Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Text(
+                        'Message unsent',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontStyle: FontStyle.italic,
+                        ),
+                      ),
+                    )
+                  : ChatBubble(
+                      own: own,
+                      joinedAbove: above,
+                      joinedBelow: below,
+                      reactions: [if (reaction.isNotEmpty) reaction],
+                      quote: message.replyTo == null
+                          ? null
+                          : ChatQuote(
+                              name: quoted == null
+                                  ? 'Reply'
+                                  : widget.c.authorName(quoted.authorId),
+                              text: quoted == null
+                                  ? 'Earlier message'
+                                  : _demoMessagePreview(quoted),
+                            ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (message.photo case final photo?)
+                            ChatPhoto(data: photo),
+                          if (message.text.isNotEmpty)
+                            Text(
+                              message.text,
+                              style: chatMessageStyle(context, own),
+                            ),
+                        ],
+                      ),
+                    ),
+            ),
             if (showReactionBelow || message.edited)
               Row(
                 mainAxisSize: MainAxisSize.min,
@@ -1026,23 +1118,15 @@ class _ConversationPageState extends State<ConversationPage> {
         ),
       ),
     );
-    if (_enteringMessage != message.id ||
-        MediaQuery.disableAnimationsOf(context)) {
-      return row;
-    }
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: 1),
-      duration: const Duration(milliseconds: 200),
-      curve: Curves.easeOutCubic,
-      onEnd: () {
-        if (_enteringMessage == message.id) _enteringMessage = null;
-      },
-      child: row,
-      builder: (context, value, child) => Transform.translate(
-        offset: Offset(0, 9 * (1 - value)),
-        child: Opacity(opacity: .55 + .45 * value, child: child),
-      ),
-    );
+    return message.id == _enteringMessage
+        ? chatSendMotion(
+            context,
+            row,
+            onEnd: () {
+              if (_enteringMessage == message.id) _enteringMessage = null;
+            },
+          )
+        : row;
   }
 
   Widget _composer(ChatMessage? reply) => Column(
@@ -1110,8 +1194,13 @@ class _ConversationPageState extends State<ConversationPage> {
       );
 
   Future<void> _pickPhoto() async {
+    if (_pickingPhoto) return;
+    _pickingPhoto = true;
     try {
-      final photo = await choosePhoto();
+      final photo = await chooseChatPhoto(
+        context,
+        maxBytes: schoolChatPhotoLimit,
+      );
       if (mounted && photo != null && _editing == null) {
         setState(() => _photo = photo);
       }
@@ -1122,6 +1211,8 @@ class _ConversationPageState extends State<ConversationPage> {
           error is ArgumentError ? error.message : 'Could not open this photo.',
         );
       }
+    } finally {
+      _pickingPhoto = false;
     }
   }
 }

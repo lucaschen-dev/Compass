@@ -78,6 +78,6 @@ ui-emulator-*.log
 .dev.vars
 .dev.vars.*
 /server/.vite/
-/functions/node_modules/
+/functions/**/node_modules/
 /functions/.secret.local
 /dist/

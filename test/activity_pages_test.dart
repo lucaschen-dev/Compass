@@ -22,7 +22,7 @@ void main() {
     prefs = SharedPreferencesAsync();
   });
 
-  testWidgets('home opens clubs directory, detail apply, and friends', (
+  testWidgets('Community opens clubs directory, detail apply, and friends', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(390, 844);
@@ -35,9 +35,10 @@ void main() {
     final school = demoSchools.first;
     await seedSession(prefs, school);
     await boot(tester);
+    await destination(tester, 'Community');
 
-    expect(find.text('All clubs'), findsOneWidget);
-    await tapVisible(tester, find.text('All clubs'));
+    expect(find.widgetWithText(TextButton, 'Clubs'), findsOneWidget);
+    await tapVisible(tester, find.widgetWithText(TextButton, 'Clubs'));
     expect(find.text('Robotics Lab'), findsWidgets);
 
     await tapVisible(tester, find.text('Robotics Lab').first);
@@ -53,7 +54,8 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
     await boot(tester);
-    await tapVisible(tester, find.text('All clubs'));
+    await destination(tester, 'Community');
+    await tapVisible(tester, find.widgetWithText(TextButton, 'Clubs'));
     await tapVisible(tester, find.text('Robotics Lab').first);
     expect(find.text('Cancel application'), findsOneWidget);
   });

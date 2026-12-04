@@ -7,10 +7,16 @@ import '../community_models.dart';
 import '../data/firestore_repositories.dart';
 import '../data/friend_repository.dart';
 import '../data/school_chat_repository.dart';
+import '../data/school_chat_groups.dart';
 import '../data/school_moderation.dart';
+import '../data/school_post_categories.dart';
+import '../data/school_post_review.dart';
+import '../data/school_resources.dart';
+import '../data/schoolwork.dart';
 import '../data/sync_codec.dart';
 import '../data/user_state.dart';
 import '../school_demo.dart';
+import 'school_chat_push.dart';
 
 const syncOfflineMessage =
     "Saved on this device. Compass couldn't sync that change.";
@@ -44,12 +50,52 @@ class CompassRemote {
     schoolId: school.id,
     uid: uid,
   );
+  late final SchoolChatGroups groups = SchoolChatGroups(
+    gateway.firestore,
+    school.id,
+    uid,
+  );
+  late final SchoolChatPush chatPush = SchoolChatPush(
+    gateway.firestore, gateway.preferences, school.id, uid,
+  );
+  late final Stream<int?> enrolledGrade = gateway.firestore
+      .collection('users')
+      .doc(uid)
+      .snapshots()
+      .map((snapshot) {
+        final profile = snapshot.data();
+        if (profile?['schoolId'] != school.id) return null;
+        return profile?['grade'] as int?;
+      });
 
   late final SchoolModeration moderation = FirebaseSchoolModeration(
     firestore: gateway.firestore,
     auth: gateway.auth,
     schoolId: school.id,
     uid: uid,
+  );
+  late final SchoolResourcesRepository resources = SchoolResourcesRepository(
+    firestore: gateway.firestore,
+    auth: gateway.auth,
+    uid: uid,
+    schoolId: school.id,
+  );
+  late final SchoolPostCategories postCategories = FirebaseSchoolPostCategories(
+    firestore: gateway.firestore,
+    schoolId: school.id,
+    mayManage: resources.canManage,
+  );
+  late final SchoolPostReview postReview = FirebaseSchoolPostReview(
+    firestore: gateway.firestore,
+    auth: gateway.auth,
+    schoolId: school.id,
+    uid: uid,
+  );
+  late final SchoolworkRepository schoolwork = SchoolworkRepository.firebase(
+    firestore: gateway.firestore,
+    schoolId: school.id,
+    uid: uid,
+    canManage: resources.canManage,
   );
 
   CommunityController? controller;
@@ -173,7 +219,7 @@ class CompassRemote {
       nextEncoded: encoded,
       uid: uid,
     );
-    // Real direct messages live under an accepted friend request and use the
+    // Real direct messages live under a school conversation pair and use the
     // chat repository. Existing local demo threads are never uploaded here.
     final delta = CommunityDelta(
       profile: changes.profile,
@@ -224,6 +270,7 @@ class CompassRemote {
   }
 
   Future<void> dispose() async {
+    chatPush.dispose();
     _timer?.cancel();
     controller?.moderation = null;
     moderation.dispose();

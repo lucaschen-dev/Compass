@@ -47,14 +47,15 @@ Future<void> tapVisible(WidgetTester tester, Finder finder) async {
 Future<void> switchSchool(WidgetTester tester, String name) async {
   await tapVisible(tester, find.byTooltip('Personal center'));
   await tapVisible(tester, find.text('Settings'));
-  await tapVisible(tester, find.textContaining('Alderline').first);
+  await tapVisible(tester, find.text('Switch school'));
   await tapVisible(tester, find.text(name));
 }
 
 Future<void> destination(WidgetTester tester, String label) async {
-  final nav = find.byType(CupertinoTabBar).evaluate().isNotEmpty
-      ? find.byType(CupertinoTabBar)
-      : find.byKey(const ValueKey('desktop-navigation'));
+  final desktop = find.byKey(const ValueKey('desktop-navigation'));
+  final nav = desktop.evaluate().isNotEmpty
+      ? desktop
+      : find.byKey(const ValueKey('campus-bottom-navigation'));
   await tapVisible(
     tester,
     find.descendant(of: nav, matching: find.text(label)),

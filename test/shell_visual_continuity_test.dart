@@ -1,4 +1,5 @@
 import 'package:compass_flutter/main.dart' as app;
+import 'package:compass_flutter/src/app_ui.dart';
 import 'package:compass_flutter/src/school_demo.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,17 +9,11 @@ import 'package:shared_preferences_platform_interface/shared_preferences_async_p
 
 import 'fixtures/app_session.dart';
 
-Finder compassText() => find
-    .byWidgetPredicate(
-      (w) => w is RichText && w.text.toPlainText() == 'Compass',
-    )
-    .last;
-
 void main() {
   for (final brightness in Brightness.values) {
     for (final width in [390.0, 1440.0]) {
       testWidgets(
-        'brand reaches header without jumping or recoloring: ${brightness.name} $width',
+        'school mark reaches the chat launcher: ${brightness.name} $width',
         (tester) async {
           final original = SharedPreferencesAsyncPlatform.instance;
           SharedPreferencesAsyncPlatform.instance =
@@ -31,38 +26,34 @@ void main() {
           final prefs = SharedPreferencesAsync();
           await seedSession(prefs, demoSchools.first);
           await prefs.setString('compass.preview.theme', brightness.name);
+          await tester.pumpWidget(const SizedBox.shrink());
           await app.runCompass(demoBuild: true, startInDemo: true);
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 1850));
-          final before = tester.getRect(compassText());
-          final styleBefore = tester
-              .widget<RichText>(compassText())
-              .text
-              .style!;
-          final endElement = compassText().evaluate().single;
-          final opacityBefore =
-              endElement.findAncestorWidgetOfExactType<Opacity>()?.opacity ?? 1;
-          await tester.pump(const Duration(milliseconds: 100));
-          final after = tester.getRect(compassText());
-          final styleAfter = tester.widget<RichText>(compassText()).text.style!;
-          expect(
-            (before.center - after.center).distance,
-            lessThan(.5),
-            reason: 'The last moving frame must align exactly with the resting header.',
+          final arriving = find.byKey(const ValueKey('arriving-school-mark'));
+          final resting = find.byKey(const ValueKey('chat-school-mark'));
+          final before = tester.getCenter(arriving);
+          await tester.pumpAndSettle();
+          final after = tester.getCenter(resting);
+          expect((before - after).distance, lessThan(1));
+          expect(find.byTooltip('Open chat'), findsOneWidget);
+          expect(tester.widget<SchoolMark>(resting).circular, isTrue);
+          final circle = find.descendant(
+            of: resting,
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is DecoratedBox &&
+                  widget.decoration is BoxDecoration &&
+                  (widget.decoration as BoxDecoration).shape == BoxShape.circle,
+            ),
           );
+          expect(tester.getRect(circle), tester.getRect(resting));
           expect(
-            styleBefore.color,
-            styleAfter.color,
-            reason: 'Brand color must not change when movement finishes.',
+            tester.getRect(circle),
+            tester.getRect(find.byType(FloatingActionButton)),
           );
-          expect(styleBefore.fontFamily, styleAfter.fontFamily);
-          expect(styleBefore.fontWeight, styleAfter.fontWeight);
-          expect(styleBefore.fontSize, styleAfter.fontSize);
-          expect(
-            opacityBefore,
-            1,
-            reason: 'The brand must stay opaque at the top instead of fading into a replacement.',
-          );
+          expect(arriving, findsNothing);
+          expect(find.byType(AppBar), findsNothing);
           expect(tester.takeException(), isNull);
           await tester.pumpWidget(const SizedBox.shrink());
         },
@@ -83,19 +74,26 @@ void main() {
         await seedSession(prefs, demoSchools.first);
         await prefs.setString('compass.preview.theme', brightness.name);
         await boot(tester);
+        Finder labelInNavigation(String label) => find.descendant(
+          of: find.byKey(const ValueKey('desktop-navigation')),
+          matching: find.text(label),
+        );
         Finder row(String label) => find
-            .ancestor(of: find.text(label), matching: find.byType(Material))
+            .ancestor(
+              of: labelInNavigation(label),
+              matching: find.byType(Material),
+            )
             .first;
-        final selection = row('Home');
+        final selection = row('Academics');
         final bounds = tester.getRect(selection);
         final icon = find.descendant(
           of: selection,
           matching: find.byType(Icon),
         );
-        final label = tester.getRect(find.text('Home'));
+        final label = tester.getRect(labelInNavigation('Academics'));
         expect(
           tester.widget<Material>(selection).color,
-          isNot(tester.widget<Material>(row('Guide')).color),
+          isNot(tester.widget<Material>(row('Resources')).color),
         );
         expect(bounds.left, lessThan(tester.getRect(icon).left));
         expect(bounds.right, greaterThan(label.right + 8));

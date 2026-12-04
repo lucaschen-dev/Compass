@@ -12,10 +12,12 @@ class SchoolAuthPage extends StatefulWidget {
     required this.school,
     required this.accounts,
     this.pendingAccountActions,
+    this.onAuthenticated,
   });
   final DemoSchool school;
   final SchoolAccounts accounts;
   final Widget? pendingAccountActions;
+  final Future<void> Function(LocalAccount)? onAuthenticated;
   @override
   State<SchoolAuthPage> createState() => _SchoolAuthPageState();
 }
@@ -87,10 +89,20 @@ class _SchoolAuthPageState extends State<SchoolAuthPage> {
     }
   }
 
-  void _enterOrCompleteProfile(LocalAccount? account) {
+  Future<void> _finishSignIn(LocalAccount account) async {
+    if (!mounted) return;
+    final finish = widget.onAuthenticated;
+    if (finish == null) {
+      Navigator.pop(context, account);
+    } else {
+      await finish(account);
+    }
+  }
+
+  Future<void> _enterOrCompleteProfile(LocalAccount? account) async {
     if (!mounted) return;
     if (account != null) {
-      Navigator.pop(context, account);
+      await _finishSignIn(account);
       return;
     }
     _name.text = widget.accounts.displayName?.trim() ?? '';
@@ -101,14 +113,14 @@ class _SchoolAuthPageState extends State<SchoolAuthPage> {
 
   Future<void> _login() => _act(() async {
     _name.clear();
-    _enterOrCompleteProfile(
+    await _enterOrCompleteProfile(
       await widget.accounts.login(_email.text, _password.text),
     );
   });
 
   Future<void> _google() => _act(() async {
     _name.clear();
-    _enterOrCompleteProfile(await widget.accounts.signInWithGoogle());
+    await _enterOrCompleteProfile(await widget.accounts.signInWithGoogle());
   });
 
   Future<void> _create() => _act(() async {
@@ -118,7 +130,7 @@ class _SchoolAuthPageState extends State<SchoolAuthPage> {
       name: _name.text,
       grade: _grade,
     );
-    if (mounted) Navigator.pop(context, account);
+    await _finishSignIn(account);
   });
 
   Future<void> _finishProfile() => _act(() async {
@@ -126,14 +138,14 @@ class _SchoolAuthPageState extends State<SchoolAuthPage> {
       name: _name.text,
       grade: _grade,
     );
-    if (mounted) Navigator.pop(context, account);
+    await _finishSignIn(account);
   });
 
   Future<void> _confirmVerification() {
     if (_name.text.trim().isNotEmpty) return _finishProfile();
     return _act(() async {
       await widget.accounts.verifyEmail();
-      if (mounted) _enterOrCompleteProfile(null);
+      await _enterOrCompleteProfile(null);
     });
   }
 
@@ -478,8 +490,9 @@ class _SchoolAuthPageState extends State<SchoolAuthPage> {
                           const SizedBox(height: 40),
                           if (_step == _AuthStep.login) const Spacer(),
                           if (_step == _AuthStep.login)
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            OverflowBar(
+                              alignment: MainAxisAlignment.spaceBetween,
+                              overflowAlignment: OverflowBarAlignment.center,
                               children: [
                                 TextButton(
                                   onPressed: _busy

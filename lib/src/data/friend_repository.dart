@@ -4,10 +4,15 @@ import 'package:firebase_auth/firebase_auth.dart';
 enum FriendRequestStatus { pending, accepted, declined, canceled }
 
 class SchoolDirectoryMember {
-  const SchoolDirectoryMember({required this.uid, required this.name});
+  const SchoolDirectoryMember({
+    required this.uid,
+    required this.name,
+    this.isFaculty = false,
+  });
 
   final String uid;
   final String name;
+  final bool isFaculty;
 }
 
 class SchoolFriendRequest {
@@ -64,6 +69,8 @@ abstract interface class FriendRepository {
 
   Future<void> hideProfile();
 
+  Future<void> startConversation(String otherUid);
+
   Future<void> sendRequest(String otherUid);
 
   Future<void> respondToRequest(String otherUid, {required bool accept});
@@ -105,7 +112,9 @@ class FirebaseFriendRepository implements FriendRepository {
 
   void _requireAccount() {
     if (auth.currentUser?.uid != uid) {
-      throw const FriendActionException('Sign in again to use school friends.');
+      throw const FriendActionException(
+        'Sign in again to open school contacts.',
+      );
     }
   }
 
@@ -124,24 +133,46 @@ class FirebaseFriendRepository implements FriendRepository {
     final name = data?['name'];
     if (data?['schoolId'] != schoolId || name is! String) {
       throw const FriendActionException(
-        'Complete your profile before using school friends.',
+        'Complete your profile before opening school contacts.',
       );
     }
     return name;
   }
 
   @override
-  Stream<List<SchoolDirectoryMember>> watchDirectory() async* {
+  Stream<List<SchoolDirectoryMember>> watchDirectory() {
     _requireAccount();
-    yield* _directory.orderBy('name').snapshots().map((snapshot) {
-      _requireAccount();
-      return [
-        for (final doc in snapshot.docs)
-          SchoolDirectoryMember(
-            uid: doc.id,
-            name: doc.data()['name'] as String,
-          ),
-      ];
+    return Stream.multi((events) {
+      QuerySnapshot<Map<String, dynamic>>? directory;
+      Set<String>? faculty;
+      void publish() {
+        if (directory == null || faculty == null) return;
+        events.add([
+          for (final doc in directory!.docs)
+            SchoolDirectoryMember(
+              uid: doc.id,
+              name: doc.data()['name'] as String,
+              isFaculty: faculty!.contains(doc.id),
+            ),
+        ]);
+      }
+
+      final members = _directory.orderBy('name').snapshots().listen((snapshot) {
+        directory = snapshot;
+        publish();
+      }, onError: events.addError);
+      final roles = _school.collection('facultyAssignments').snapshots().listen(
+        (snapshot) {
+          faculty = {
+            for (final doc in snapshot.docs) doc.data()['uid'] as String,
+          };
+          publish();
+        },
+        onError: events.addError,
+      );
+      events.onCancel = () async {
+        await Future.wait([members.cancel(), roles.cancel()]);
+      };
     });
   }
 
@@ -173,6 +204,37 @@ class FirebaseFriendRepository implements FriendRepository {
   Future<void> hideProfile() {
     _requireAccount();
     return _directory.doc(uid).delete();
+  }
+
+  @override
+  Future<void> startConversation(String otherUid) {
+    _requireAccount();
+    final participants = _pair(otherUid);
+    final pair = _requests.doc(participants.join(':'));
+    return firestore.runTransaction((transaction) async {
+      _requireAccount();
+      final current = (await transaction.get(pair)).data();
+      if (current?['status'] == FriendRequestStatus.accepted.name) return;
+      final recipient = (await transaction.get(_directory.doc(otherUid)))
+          .data();
+      final recipientName = recipient?['name'];
+      if (recipientName is! String) {
+        throw const FriendActionException(
+          'This person is no longer in Contact.',
+        );
+      }
+      final senderName = await _profileName(transaction);
+      transaction.set(pair, {
+        'participants': participants,
+        'senderId': uid,
+        'recipientId': otherUid,
+        'senderName': senderName,
+        'recipientName': recipientName,
+        'status': FriendRequestStatus.accepted.name,
+        'createdAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    });
   }
 
   @override

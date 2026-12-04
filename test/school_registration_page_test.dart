@@ -222,12 +222,18 @@ void main() {
                 matching: find.text('Choose'),
               ),
             );
+            if (label == 'School logo') {
+              expect(find.text('School logo requirements'), findsOne);
+              expect(find.textContaining('equal width and height'), findsOne);
+              expect(find.textContaining('20 MB'), findsWidgets);
+              await _tap(tester, find.text('Choose image'));
+            }
           }
           await _tap(tester, find.text('Submit for review'));
           expect(verificationEmails, ['casey@personal.example']);
           expect(drafts, isEmpty);
           expect(find.text('School name'), findsOne);
-          expect(find.text('Logo attached'), findsOne);
+          expect(find.text('Transparent logo attached'), findsOne);
           expect(find.text('Harbor Courses.pdf'), findsOne);
 
           verified = true;

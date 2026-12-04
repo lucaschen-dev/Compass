@@ -218,6 +218,11 @@ service cloud.firestore {
         && !text.lower().matches('[\\s\\S]*\\b(kill\\s+yourself|i\\s+will\\s+kill\\s+you|fuck\\s+you)\\b[\\s\\S]*');
     }
 
+    function postTextOk(value, length) {
+      return communityTextOk(value, length)
+        && !value.lower().matches('[\\s\\S]*(\\b(fuck|fucks|fucked|fucking|motherfucker|bullshit|asshole|bitch|kys)\\b|去死吧|你去死|杀了你|操你妈|草你妈|傻逼)[\\s\\S]*');
+    }
+
     function moderationUidOk(uid) {
       return uid is string && uid.matches('^[A-Za-z0-9_-]{1,128}$');
     }
@@ -495,9 +500,462 @@ service cloud.firestore {
       }
     }
 
+    function academicMember(schoolId) {
+      return canJoinSchool(schoolId) && activeAccount(request.auth.uid)
+        && belongsToSchool(schoolId);
+    }
+
+    function classPath(schoolId, classId) {
+      return /databases/$(database)/documents/schools/$(schoolId)/classSections/$(classId);
+    }
+
+    function classMemberPath(schoolId, classId, uid) {
+      return /databases/$(database)/documents/schools/$(schoolId)/classSections/$(classId)/members/$(uid);
+    }
+
+    function classAccessPath(schoolId, classId, uid) {
+      return /databases/$(database)/documents/schools/$(schoolId)/academicAccess/$(uid)/classes/$(classId);
+    }
+
+    function classRosterRole(schoolId, classId, uid, role) {
+      return get(classMemberPath(schoolId, classId, uid)).data.role == role;
+    }
+
+    function classTeacher(schoolId, classId) {
+      return academicMember(schoolId)
+        && classRosterRole(schoolId, classId, request.auth.uid, 'teacher');
+    }
+
+    function classStaff(schoolId, classId) {
+      return classTeacher(schoolId, classId) || isSchoolAdministrator(schoolId);
+    }
+
+    function classParticipant(schoolId, classId) {
+      return classStaff(schoolId, classId)
+        || (academicMember(schoolId) && classEnrollment(schoolId, classId));
+    }
+
+    function classEnrollment(schoolId, classId) {
+      let member = get(classMemberPath(schoolId, classId, request.auth.uid)).data;
+      return member.role == 'student' || (member.role == 'guardian'
+        && classRosterRole(schoolId, classId, member.studentUid, 'student'));
+    }
+
+    function classRecordSubject(schoolId, classId, studentUid) {
+      let member = classMemberPath(schoolId, classId, request.auth.uid);
+      return academicMember(schoolId)
+        && classRosterRole(schoolId, classId, studentUid, 'student')
+        && (request.auth.uid == studentUid
+          || (get(member).data.role == 'guardian'
+            && get(member).data.studentUid == studentUid));
+    }
+
+    function canReadClassRecord(schoolId, classId, studentUid) {
+      return classStaff(schoolId, classId)
+        || classRecordSubject(schoolId, classId, studentUid);
+    }
+
+    function reportCardId(term) {
+      return 'term-' + term.replace('%', '%25').replace('/', '%2F');
+    }
+
+    function reportCardPublished(schoolId, classId) {
+      let term = get(classPath(schoolId, classId)).data.term;
+      let id = reportCardId(term);
+      return exists(/databases/$(database)/documents/schools/$(schoolId)/reportCardTerms/$(id));
+    }
+
+    function academicDate(day) {
+      return day is string
+        && day.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+    }
+
+    function academicString(value, maximum) {
+      return value is string && value.size() <= maximum;
+    }
+
+    function academicLink(value) {
+      return academicString(value, 2048)
+        && (value == '' || value.matches('^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?([/?#][^\\s]*)?$'));
+    }
+
+    match /schools/{schoolId}/academicAccess/{uid}/classes/{classId} {
+      allow get, list: if academicMember(schoolId) && request.auth.uid == uid;
+      allow create, update: if isSchoolAdministrator(schoolId)
+        && request.resource.data.keys().hasOnly(['classId', 'updatedAt'])
+        && request.resource.data.classId == classId
+        && request.resource.data.updatedAt == request.time
+        && existsAfter(classMemberPath(schoolId, classId, uid));
+      allow delete: if isSchoolAdministrator(schoolId)
+        && !existsAfter(classMemberPath(schoolId, classId, uid));
+    }
+
+    match /schools/{schoolId}/classSections/{classId} {
+      allow get: if classParticipant(schoolId, classId);
+      allow list: if isSchoolAdministrator(schoolId);
+      allow create, update: if isSchoolAdministrator(schoolId)
+        && request.resource.data.keys().hasOnly(['title', 'term', 'updatedAt'])
+        && academicString(request.resource.data.title, 90)
+        && request.resource.data.title.trim().size() > 0
+        && academicString(request.resource.data.term, 60)
+        && request.resource.data.term.trim().size() > 0
+        && request.resource.data.updatedAt == request.time;
+
+      match /members/{uid} {
+        function validEnrollment(data) {
+          return data.keys().hasOnly(['name', 'role', 'studentUid', 'updatedAt'])
+            && academicString(data.name, 80) && data.name.trim().size() > 0
+            && data.role in ['teacher', 'student', 'guardian']
+            && get(/databases/$(database)/documents/users/$(uid)).data.schoolId == schoolId
+            && exists(classPath(schoolId, classId))
+            && (data.role == 'guardian'
+              ? moderationUidOk(data.studentUid) && data.studentUid != uid
+                && classRosterRole(schoolId, classId, data.studentUid, 'student')
+              : data.studentUid == null)
+            && data.updatedAt == request.time
+            && existsAfter(classAccessPath(schoolId, classId, uid));
+        }
+        allow get: if classStaff(schoolId, classId)
+          || (academicMember(schoolId) && request.auth.uid == uid)
+          || (resource.data.role == 'student'
+            && classRecordSubject(schoolId, classId, uid));
+        allow list: if classStaff(schoolId, classId);
+        allow create, update: if isSchoolAdministrator(schoolId)
+          && validEnrollment(request.resource.data);
+        allow delete: if isSchoolAdministrator(schoolId)
+          && !existsAfter(classAccessPath(schoolId, classId, uid));
+      }
+
+      match /courseGrades/{studentUid} {
+        allow get: if (reportCardPublished(schoolId, classId)
+            && classRecordSubject(schoolId, classId, studentUid))
+          || classStaff(schoolId, classId);
+        allow create, update: if (
+            (!reportCardPublished(schoolId, classId) && classTeacher(schoolId, classId))
+              || isSchoolAdministrator(schoolId)
+          )
+          && classRosterRole(schoolId, classId, studentUid, 'student')
+          && request.resource.data.keys().hasOnly(['score', 'gradedBy', 'updatedAt'])
+          && (request.resource.data.score is int || request.resource.data.score is float)
+          && request.resource.data.score >= 0 && request.resource.data.score <= 100
+          && request.resource.data.gradedBy == request.auth.uid
+          && request.resource.data.updatedAt == request.time;
+      }
+
+      match /attendance/{day}/records/{studentUid} {
+        allow get: if canReadClassRecord(schoolId, classId, studentUid);
+        allow list: if classStaff(schoolId, classId);
+        allow create, update: if classStaff(schoolId, classId)
+          && classRosterRole(schoolId, classId, studentUid, 'student')
+          && academicDate(day)
+          && request.resource.data.keys().hasOnly(['status', 'markedBy', 'updatedAt', 'attendanceScope'])
+          && (!('attendanceScope' in request.resource.data)
+            || request.resource.data.attendanceScope == schoolId + ':' + studentUid)
+          && request.resource.data.status in ['present', 'late', 'absent', 'excused']
+          && request.resource.data.markedBy == request.auth.uid
+          && request.resource.data.updatedAt == request.time;
+      }
+
+      match /materials/{materialId} {
+        allow get, list: if classParticipant(schoolId, classId);
+        allow create, update: if classStaff(schoolId, classId)
+          && exists(classPath(schoolId, classId))
+          && request.resource.data.keys().hasOnly(['kind', 'title', 'text', 'link', 'updatedAt'])
+          && request.resource.data.kind in ['announcement', 'syllabus', 'topic']
+          && academicString(request.resource.data.title, 90)
+          && request.resource.data.title.trim().size() > 0
+          && academicString(request.resource.data.text, 5000)
+          && academicLink(request.resource.data.link)
+          && (request.resource.data.text.trim().size() > 0 || request.resource.data.link != '')
+          && request.resource.data.updatedAt == request.time;
+      }
+
+      match /gradeCategories/{categoryId} {
+        allow get, list: if classParticipant(schoolId, classId);
+        allow create, update: if classStaff(schoolId, classId)
+          && exists(classPath(schoolId, classId))
+          && moderationUidOk(categoryId)
+          && request.resource.data.keys().hasOnly(['name', 'weight', 'updatedAt'])
+          && academicString(request.resource.data.name, 50)
+          && request.resource.data.name.trim().size() > 0
+          && (request.resource.data.weight is int || request.resource.data.weight is float)
+          && request.resource.data.weight >= 0 && request.resource.data.weight <= 100
+          && request.resource.data.updatedAt == request.time;
+      }
+
+      match /assignments/{taskId} {
+        function taskPath() {
+          return /databases/$(database)/documents/schools/$(schoolId)/classSections/$(classId)/assignments/$(taskId);
+        }
+        function assignedCategoryValid(data) {
+          return !('categoryId' in data) || (moderationUidOk(data.categoryId)
+            && exists(/databases/$(database)/documents/schools/$(schoolId)/classSections/$(classId)/gradeCategories/$(data.categoryId)));
+        }
+        allow get, list: if classParticipant(schoolId, classId);
+        allow create, update: if classStaff(schoolId, classId)
+          && request.resource.data.keys().hasOnly(['title', 'instructions', 'due', 'categoryId', 'points', 'delivery', 'dueAtMillis', 'updatedAt'])
+          && request.resource.data.get('points', 100) is int
+          && request.resource.data.get('points', 100) >= 1
+          && request.resource.data.get('points', 100) <= 10000
+          && request.resource.data.get('delivery', 'online') in ['online', 'offline']
+          && (!('dueAtMillis' in request.resource.data)
+            || request.resource.data.dueAtMillis is int
+              && request.resource.data.dueAtMillis >= 0
+              && request.resource.data.dueAtMillis <= 253402300799999)
+          && assignedCategoryValid(request.resource.data)
+          && academicString(request.resource.data.title, 100)
+          && request.resource.data.title.trim().size() > 0
+          && academicString(request.resource.data.instructions, 6000)
+          && academicDate(request.resource.data.due)
+          && request.resource.data.updatedAt == request.time;
+
+        match /submissions/{studentUid} {
+          function partMatches(attachment, index, size) {
+            let part = attachment.id + '-' + index;
+            let chunk = /databases/$(database)/documents/schools/$(schoolId)/classSections/$(classId)/assignments/$(taskId)/submissions/$(studentUid)/assignmentFiles/$(part);
+            return getAfter(chunk).data.bytes.size() == size;
+          }
+          function validPart(attachment, index, offset) {
+            let remaining = attachment.size - offset;
+            return remaining <= 0 || partMatches(attachment, index, remaining < 786432 ? remaining : 786432);
+          }
+          function attachmentOk(data) {
+            let attachment = data.get('attachment', {});
+            return !('attachment' in data)
+              || (attachment.keys().hasOnly(['id', 'name', 'size'])
+                && attachment.name is string && attachment.name.matches('^[^/\\\\]{1,160}$')
+                && attachment.size is int && attachment.size > 0 && attachment.size <= 3145728
+                && ((resource != null && attachment == resource.data.get('attachment', null))
+                  || (attachment.id == data.revision && validPart(attachment, '0', 0)
+                    && validPart(attachment, '1', 786432) && validPart(attachment, '2', 1572864)
+                    && validPart(attachment, '3', 2359296))));
+          }
+          function firstSubmissionTimeOk(data) {
+            let task = get(taskPath()).data;
+            return 'firstSubmittedAt' in data
+              ? data.firstSubmittedAt == (resource == null
+                ? request.time
+                : resource.data.get('firstSubmittedAt', resource.data.updatedAt))
+              : !('delivery' in task)
+                && (resource == null || !('firstSubmittedAt' in resource.data));
+          }
+          function submissionOk(data) {
+            return data.keys().hasOnly(['text', 'link', 'revision', 'firstSubmittedAt', 'updatedAt', 'attachment'])
+              && academicString(data.text, 12000) && academicLink(data.link)
+              && (data.text.trim().size() > 0 || data.link != '' || 'attachment' in data)
+              && data.revision is string && data.revision.matches('^[A-Za-z0-9]{20}$')
+              && data.updatedAt == request.time;
+          }
+          allow get: if canReadClassRecord(schoolId, classId, studentUid);
+          allow create, update: if academicMember(schoolId) && request.auth.uid == studentUid
+            && classRosterRole(schoolId, classId, studentUid, 'student')
+            && get(taskPath()).data.get('delivery', 'online') == 'online'
+            && submissionOk(request.resource.data)
+            && firstSubmissionTimeOk(request.resource.data)
+            && (resource == null || resource.data.revision != request.resource.data.revision)
+            && attachmentOk(request.resource.data);
+
+          match /assignmentFiles/{part} {
+            function submissionPath() {
+              return /databases/$(database)/documents/schools/$(schoolId)/classSections/$(classId)/assignments/$(taskId)/submissions/$(studentUid);
+            }
+            function currentPart(submission) {
+              let attachment = submission.get('attachment', null);
+              return attachment != null && part.matches('^' + attachment.id + '-[0-3]$');
+            }
+            allow get: if canReadClassRecord(schoolId, classId, studentUid)
+              && currentPart(get(submissionPath()).data);
+            allow create: if academicMember(schoolId) && request.auth.uid == studentUid
+              && classRosterRole(schoolId, classId, studentUid, 'student')
+              && currentPart(getAfter(submissionPath()).data)
+              && (!exists(submissionPath()) || !currentPart(get(submissionPath()).data))
+              && request.resource.data.keys().hasOnly(['bytes'])
+              && request.resource.data.bytes is bytes
+              && request.resource.data.bytes.size() > 0
+              && request.resource.data.bytes.size() <= 786432;
+            allow delete: if academicMember(schoolId) && request.auth.uid == studentUid
+              && currentPart(get(submissionPath()).data)
+              && !currentPart(getAfter(submissionPath()).data);
+          }
+        }
+
+        match /feedback/{studentUid} {
+          function feedbackOk(data) {
+            let submission = /databases/$(database)/documents/schools/$(schoolId)/classSections/$(classId)/assignments/$(taskId)/submissions/$(studentUid);
+            let points = get(taskPath()).data.get('points', 100);
+            return data.keys().hasOnly(['score', 'outOf', 'feedback', 'revision', 'gradedBy', 'updatedAt'])
+              && data.get('outOf', 100) == points
+              && (data.score is int || data.score is float)
+              && data.score >= 0 && data.score <= points
+              && academicString(data.feedback, 6000)
+              && classRosterRole(schoolId, classId, studentUid, 'student')
+              && data.revision == (exists(submission) ? get(submission).data.revision : 'offline')
+              && data.gradedBy == request.auth.uid && data.updatedAt == request.time;
+          }
+          allow get: if canReadClassRecord(schoolId, classId, studentUid);
+          allow create, update: if classStaff(schoolId, classId)
+            && feedbackOk(request.resource.data);
+        }
+      }
+    }
+
+    match /{path=**}/records/{recordId} {
+      allow list: if signedIn() && activeAccount(request.auth.uid)
+        && resource.data.attendanceScope == userData().schoolId + ':' + request.auth.uid;
+    }
+
     match /schools/{schoolId} {
       allow read: if signedIn();
       allow create, update, delete: if false;
+
+      match /resources/{resourceId} {
+        function resourceOk(data) {
+          return data.keys().hasOnly(['title', 'summary', 'category', 'url', 'updatedAt'])
+            && communityTextOk(data.title, 90)
+            && data.title.trim().size() > 0
+            && data.summary is string && data.summary.size() <= 360
+            && data.category in ['handbook', 'academics', 'campus', 'safety', 'other']
+            && data.url is string && data.url.size() <= 2048
+            && data.url.matches('^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?([/?#][^\\s]*)?$')
+            && data.updatedAt == request.time;
+        }
+
+        allow get, list: if isSchoolAdministrator(schoolId)
+          || (canJoinSchool(schoolId) && activeAccount(request.auth.uid)
+            && belongsToSchool(schoolId));
+        allow create, update: if isSchoolAdministrator(schoolId)
+          && resourceOk(request.resource.data);
+        allow delete: if isSchoolAdministrator(schoolId);
+      }
+
+      match /reportCardTerms/{id} {
+        allow get: if isSchoolAdministrator(schoolId) || academicMember(schoolId);
+        allow create, update: if isSchoolAdministrator(schoolId)
+          && request.resource.data.keys().hasOnly(['term', 'updatedAt'])
+          && academicString(request.resource.data.term, 60)
+          && request.resource.data.term.trim().size() > 0
+          && id == reportCardId(request.resource.data.term)
+          && request.resource.data.updatedAt == request.time;
+      }
+
+      match /postCategories/{categoryId} {
+        allow get, list: if isSchoolAdministrator(schoolId)
+          || (belongsToSchool(schoolId) && activeAccount(request.auth.uid));
+        allow create, update: if isSchoolAdministrator(schoolId)
+          && moderationUidOk(categoryId)
+          && request.resource.data.keys().hasOnly(['name', 'active', 'updatedAt'])
+          && communityTextOk(request.resource.data.name, 40)
+          && request.resource.data.name.trim().size() > 0
+          && request.resource.data.active is bool
+          && request.resource.data.updatedAt == request.time;
+      }
+
+      function schoolPostCategoryOk(data) {
+        return !('categoryId' in data)
+          || (moderationUidOk(data.categoryId)
+            && exists(/databases/$(database)/documents/schools/$(schoolId)/postCategories/$(data.categoryId)));
+      }
+
+      function postReviewSetting() {
+        return /databases/$(database)/documents/schools/$(schoolId)/communitySettings/postReview;
+      }
+
+      function requiresPostReview() {
+        let settings = postReviewSetting();
+        return exists(settings) && get(settings).data.required == true;
+      }
+
+      match /communitySettings/postReview {
+        allow get: if isSchoolAdministrator(schoolId)
+          || (belongsToSchool(schoolId) && activeAccount(request.auth.uid));
+        allow create, update: if isSchoolAdministrator(schoolId)
+          && request.resource.data.keys().hasOnly(['required', 'updatedAt'])
+          && request.resource.data.required is bool
+          && request.resource.data.updatedAt == request.time;
+      }
+
+      function publicPostPath(postId) {
+        return /databases/$(database)/documents/schools/$(schoolId)/posts/$(postId);
+      }
+
+      function textSubmissionPath(postId) {
+        return /databases/$(database)/documents/schools/$(schoolId)/postSubmissions/$(postId);
+      }
+
+      function photoSubmissionPath(postId) {
+        return /databases/$(database)/documents/schools/$(schoolId)/photoSubmissions/$(postId);
+      }
+
+      function reviewDecisionOk(fields) {
+        return resource.data.status == 'pending'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields)
+          && request.resource.data.status in ['approved', 'rejected']
+          && request.resource.data.reviewedAt == request.time
+          && request.resource.data.reviewedBy == request.auth.uid;
+      }
+
+      function samePhotoPost(post, submission) {
+        return post.diff(submission).affectedKeys().hasOnly(['status', 'submittedAt'])
+          && !post.keys().hasAny(['status', 'submittedAt']);
+      }
+
+      function reviewedPostMatches(postId, post) {
+        let textQueue = textSubmissionPath(postId);
+        let photoQueue = photoSubmissionPath(postId);
+        return activeAccount(post.authorId)
+          && schoolProfile(post.authorId).schoolId == schoolId
+          && postTextOk(post.title, 140) && postTextOk(post.body, 5000)
+          && (
+            (post.category != 'gallery' && get(textQueue).data.status == 'pending'
+              && getAfter(textQueue).data.status == 'approved'
+              && getAfter(textQueue).data.post == post)
+            || (post.category == 'gallery' && get(photoQueue).data.status == 'pending'
+              && getAfter(photoQueue).data.status == 'approved'
+              && samePhotoPost(post, get(photoQueue).data))
+          );
+      }
+
+      match /postSubmissions/{postId} {
+        function textSubmissionOk(data) {
+          let post = data.post;
+          return data.keys().hasOnly(['authorId', 'post', 'submittedAt', 'status'])
+            && data.authorId == request.auth.uid
+            && data.status == 'pending' && data.submittedAt == request.time
+            && moderationDocumentIdOk(postId)
+            && post.keys().hasOnly([
+              'id', 'authorId', 'authorName', 'title', 'body', 'category', 'categoryId',
+              'subtag', 'at', 'anonymous', 'priority', 'askedPerson', 'photos', 'likes'
+            ])
+            && post.id == postId && post.authorId == request.auth.uid
+            && post.category in ['question', 'club', 'event', 'lost', 'other']
+            && post.at is string && post.at.size() <= 35
+            && post.at.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3,6}Z?$')
+            && post.subtag is string && post.subtag.size() <= 80
+            && post.anonymous is bool && postAuthorNameOk(post)
+            && (post.anonymous || 'authorName' in post)
+            && post.priority in ['Normal', 'Important', 'Urgent']
+            && (post.askedPerson == null || moderationUidOk(post.askedPerson))
+            && post.likes == 0 && noNewPostPhotos(post)
+            && postTextOk(post.title, 140) && post.title.trim().size() > 0
+            && postTextOk(post.body, 5000) && post.body.trim().size() > 0
+            && schoolPostCategoryOk(post);
+        }
+
+        allow get: if isSchoolAdministrator(schoolId)
+          || (belongsToSchool(schoolId) && activeAccount(request.auth.uid)
+            && (resource == null || resource.data.authorId == request.auth.uid));
+        allow list: if (isSchoolAdministrator(schoolId) && request.query.limit <= 25)
+          || (belongsToSchool(schoolId) && activeAccount(request.auth.uid)
+            && resource.data.authorId == request.auth.uid && request.query.limit <= 20);
+        allow create: if belongsToSchool(schoolId) && activeAccount(request.auth.uid)
+          && textSubmissionOk(request.resource.data)
+          && !exists(publicPostPath(postId));
+        allow update: if isSchoolAdministrator(schoolId)
+          && reviewDecisionOk(['status', 'reviewedAt', 'reviewedBy'])
+          && (request.resource.data.status == 'rejected'
+            || (!exists(publicPostPath(postId))
+              && getAfter(publicPostPath(postId)).data == resource.data.post));
+      }
 
       function noNewPostPhotos(data) {
         return data.get('photos', []) == [];
@@ -536,46 +994,61 @@ service cloud.firestore {
             && data.priority == 'Normal'
             && data.askedPerson == null
             && data.likes == 0
-            && communityTextOk(data.title, 140)
-            && communityTextOk(data.body, 5000)
+            && postTextOk(data.title, 140)
+            && postTextOk(data.body, 5000)
             && galleryPhotosOk(data.photos)
             && data.status == 'pending'
             && data.submittedAt == request.time;
         }
 
         // A submitter can retry the same ID if their acknowledgement was lost.
-        allow get: if belongsToSchool(schoolId)
-          && (resource == null || resource.data.authorId == request.auth.uid);
-        allow list: if belongsToSchool(schoolId)
-          && resource.data.authorId == request.auth.uid
-          && request.query.limit <= 10;
+        allow get: if isSchoolAdministrator(schoolId) || (belongsToSchool(schoolId)
+          && (resource == null || resource.data.authorId == request.auth.uid));
+        allow list: if (isSchoolAdministrator(schoolId) && request.query.limit <= 25)
+          || (belongsToSchool(schoolId) && resource.data.authorId == request.auth.uid
+            && request.query.limit <= 10);
         allow create: if belongsToSchool(schoolId)
           && activeAccount(request.auth.uid)
           && newPhotoSubmissionOk(request.resource.data)
           && !exists(/databases/$(database)/documents/schools/$(schoolId)/posts/$(postId));
-        allow update, delete: if false;
+        allow update: if isSchoolAdministrator(schoolId)
+          && reviewDecisionOk(['status', 'photos', 'reviewedAt', 'reviewedBy'])
+          && !('photos' in request.resource.data)
+          && (request.resource.data.status == 'rejected'
+            || (!exists(publicPostPath(postId))
+              && samePhotoPost(getAfter(publicPostPath(postId)).data, resource.data)));
+        allow delete: if false;
       }
 
       match /posts/{postId} {
         allow read: if belongsToSchool(schoolId);
-        allow create: if belongsToSchool(schoolId)
+        allow create: if (belongsToSchool(schoolId) && !requiresPostReview()
+          && !exists(textSubmissionPath(postId)) && !exists(photoSubmissionPath(postId))
           && request.resource.data.authorId == request.auth.uid
           && noSecrets(request.resource.data)
           && activeAccount(request.auth.uid)
-          && communityTextOk(request.resource.data.title, 140)
-          && communityTextOk(request.resource.data.body, 5000)
+          && postTextOk(request.resource.data.title, 140)
+          && postTextOk(request.resource.data.body, 5000)
           && noNewPostPhotos(request.resource.data)
-          && postAuthorNameOk(request.resource.data);
+          && schoolPostCategoryOk(request.resource.data)
+          && postAuthorNameOk(request.resource.data))
+          || (isSchoolAdministrator(schoolId) && reviewedPostMatches(postId, request.resource.data));
         allow update: if belongsToSchool(schoolId)
           && resource.data.authorId == request.auth.uid
           && request.resource.data.authorId == request.auth.uid
           && noSecrets(request.resource.data)
           && activeAccount(request.auth.uid)
+          && (!requiresPostReview()
+            || !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+              'title', 'body', 'category', 'categoryId', 'subtag', 'photos', 'anonymous', 'priority', 'askedPerson'
+            ]))
           && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['title', 'body'])
-            || (communityTextOk(request.resource.data.title, 140)
-              && communityTextOk(request.resource.data.body, 5000)))
+            || (postTextOk(request.resource.data.title, 140)
+              && postTextOk(request.resource.data.body, 5000)))
           && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['photos'])
             || noNewPostPhotos(request.resource.data))
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['categoryId'])
+            || schoolPostCategoryOk(request.resource.data))
           && postAuthorNameOk(request.resource.data);
         allow delete: if belongsToSchool(schoolId)
           && resource.data.authorId == request.auth.uid;
@@ -608,13 +1081,138 @@ service cloud.firestore {
         }
       }
 
+      function validMessageText(text) {
+        return communityTextOk(text, 4000) && !text.matches('^\\s*$');
+      }
+
+      function ownsRecentMessage(window) {
+        return resource.data.senderId == request.auth.uid
+          && request.time >= resource.data.createdAt
+          && request.time - resource.data.createdAt <= duration.value(window, 's');
+      }
+
+      function editsMessage() {
+        let next = request.resource.data;
+        let earlier = resource.data.get('editHistory', []);
+        return ownsRecentMessage(900)
+          && earlier.size() < 5 && resource.data.text != ''
+          && next.diff(resource.data).affectedKeys().hasOnly(['text', 'editHistory', 'editedAt'])
+          && next.text != resource.data.text && validMessageText(next.text)
+          && next.editHistory == earlier.concat([resource.data.text])
+          && next.editedAt == request.time;
+      }
+
+      function unsendsMessage() {
+        let next = request.resource.data;
+        return ownsRecentMessage(120)
+          && next.diff(resource.data).affectedKeys().hasOnly([
+            'text', 'unsentAt', 'photo', 'editedAt', 'editHistory', 'reactions'
+          ])
+          && next.text == '' && next.get('unsentAt', null) == request.time
+          && !next.keys().hasAny(['photo', 'editedAt', 'editHistory', 'reactions']);
+      }
+
+      function reactsToMessage(maximum) {
+        let uid = request.auth.uid;
+        let next = request.resource.data;
+        let previous = resource.data.get('reactions', {});
+        let reactions = next.reactions;
+        return next.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+          && reactions is map && reactions.size() <= maximum
+          && reactions.diff(previous).affectedKeys().hasOnly([uid])
+          && (!(uid in reactions) || reactions[uid] in ['❤️', '👍', '👎', '😂', '‼️', '❓']);
+      }
+
+      function officialRoom(roomId) {
+        return roomId in ['school', 'grade-9', 'grade-10', 'grade-11', 'grade-12'];
+      }
+
+      function groupChatMember(roomId) {
+        return belongsToSchool(schoolId) && activeAccount(request.auth.uid)
+          && (roomId == 'school'
+            || (roomId == 'grade-9' && userData().grade == 9)
+            || (roomId == 'grade-10' && userData().grade == 10)
+            || (roomId == 'grade-11' && userData().grade == 11)
+            || (roomId == 'grade-12' && userData().grade == 12)
+            || (roomId.matches('^custom-[A-Za-z0-9]{20}$')
+              && request.auth.uid in get(/databases/$(database)/documents/schools/$(schoolId)/groupChats/$(roomId)).data.participants));
+      }
+
+      match /groupChats/{roomId} {
+        function nameOk(data) {
+          return communityTextOk(data.name, 80)
+            && data.name.trim().size() > 0
+            && data.updatedAt == request.time;
+        }
+        function memberAt(participants, index) {
+          return participants.size() <= index
+            || (moderationUidOk(participants[index])
+              && schoolProfile(participants[index]).schoolId == schoolId);
+        }
+        function groupOk(data) {
+          let participants = data.participants;
+          return data.keys().hasOnly(['name', 'ownerId', 'participants', 'updatedAt'])
+            && roomId.matches('^custom-[A-Za-z0-9]{20}$')
+            && data.ownerId == request.auth.uid
+            && participants is list && participants.size() >= 2 && participants.size() <= 8
+            && participants[0] == request.auth.uid && participants.toSet().size() == participants.size()
+            && memberAt(participants, 1) && memberAt(participants, 2)
+            && memberAt(participants, 3) && memberAt(participants, 4)
+            && memberAt(participants, 5) && memberAt(participants, 6)
+            && memberAt(participants, 7) && nameOk(data);
+        }
+        allow get: if groupChatMember(roomId)
+          || (officialRoom(roomId) && isSchoolAdministrator(schoolId));
+        allow list: if belongsToSchool(schoolId) && activeAccount(request.auth.uid)
+          && request.auth.uid in resource.data.participants;
+        allow create: if (officialRoom(roomId) && isSchoolAdministrator(schoolId)
+            && request.resource.data.keys().hasOnly(['name', 'updatedAt'])
+            && nameOk(request.resource.data))
+          || (belongsToSchool(schoolId) && activeAccount(request.auth.uid) && groupOk(request.resource.data));
+        allow update: if (officialRoom(roomId)
+            ? isSchoolAdministrator(schoolId)
+            : groupChatMember(roomId) && resource.data.ownerId == request.auth.uid)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'updatedAt'])
+          && nameOk(request.resource.data);
+      }
+
+      match /groupChats/{roomId}/messages/{messageId} {
+        function groupReplyOk(target) {
+          let message = /databases/$(database)/documents/schools/$(schoolId)/groupChats/$(roomId)/messages/$(target);
+          return target is string && target != messageId
+            && target.matches('^[A-Za-z0-9_-]{1,128}:[A-Za-z0-9]{20}$')
+            && get(message).data.get('unsentAt', null) == null;
+        }
+
+        function sendsToGroup(data) {
+          let attachment = data.get('photo', null);
+          return messageId.matches('^[A-Za-z0-9_-]{1,128}:[A-Za-z0-9]{20}$')
+            && messageId.split(':')[0] == request.auth.uid
+            && data.keys().hasOnly(['senderId', 'senderName', 'text', 'createdAt', 'replyTo', 'photo'])
+            && data.senderId == request.auth.uid
+            && data.senderName == userData().name
+            && (validMessageText(data.text) || (data.text == '' && attachment is bytes))
+            && (!('photo' in data)
+              || (attachment is bytes && attachment.size() > 0 && attachment.size() <= 262144))
+            && (!('replyTo' in data) || groupReplyOk(data.replyTo))
+            && data.createdAt == request.time;
+        }
+
+        allow get: if groupChatMember(roomId);
+        allow list: if groupChatMember(roomId) && request.query.limit <= 50;
+        allow create: if groupChatMember(roomId) && sendsToGroup(request.resource.data);
+        allow update: if groupChatMember(roomId)
+          && resource.data.get('unsentAt', null) == null
+          && (editsMessage() || unsendsMessage() || reactsToMessage(300));
+      }
+
       match /moderationReports/{reportId} {
         function submittedReportOk(data) {
           return data.keys().hasOnly([
               'kind', 'parentId', 'contentId', 'reason', 'reporterId',
               'targetUid', 'title', 'body', 'createdAt', 'status'
             ])
-            && data.kind in ['post', 'comment', 'message']
+            && data.kind in ['post', 'comment', 'message', 'groupMessage']
             && data.reason in ['harassment', 'unsafe', 'privacy', 'inappropriate', 'spam', 'other']
             && data.reporterId == request.auth.uid
             && moderationUidOk(data.targetUid)
@@ -655,6 +1253,15 @@ service cloud.firestore {
             && data.body == message.text;
         }
 
+        function reportsGroupMessage(data) {
+          let message = get(/databases/$(database)/documents/schools/$(schoolId)/groupChats/$(data.parentId)/messages/$(data.contentId)).data;
+          return groupChatMember(data.parentId)
+            && data.targetUid == message.senderId
+            && message.get('unsentAt', null) == null
+            && data.title == ''
+            && data.body == message.text;
+        }
+
         // Only authorized administrators can read and resolve reports.
         allow read, update, delete: if false;
         allow create: if belongsToSchool(schoolId)
@@ -663,11 +1270,29 @@ service cloud.firestore {
           && ((request.resource.data.kind == 'post' && reportsPost(request.resource.data))
             || (moderationDocumentIdOk(request.resource.data.parentId)
               && ((request.resource.data.kind == 'comment' && reportsComment(request.resource.data))
-                || (request.resource.data.kind == 'message' && reportsMessage(request.resource.data)))));
+                || (request.resource.data.kind == 'message' && reportsMessage(request.resource.data))
+                || (request.resource.data.kind == 'groupMessage' && reportsGroupMessage(request.resource.data)))));
+      }
+
+      match /facultyAssignments/{id} {
+        allow get, list: if belongsToSchool(schoolId) && activeAccount(request.auth.uid);
+        allow create, update: if isSchoolAdministrator(schoolId)
+          && request.resource.data.keys().hasOnly(['classId', 'uid', 'updatedAt'])
+          && moderationUidOk(request.resource.data.classId)
+          && moderationUidOk(request.resource.data.uid)
+          && id == request.resource.data.classId + ':' + request.resource.data.uid
+          && request.resource.data.updatedAt == request.time
+          && getAfter(classMemberPath(
+            schoolId, request.resource.data.classId, request.resource.data.uid
+          )).data.role == 'teacher';
+        allow delete: if isSchoolAdministrator(schoolId)
+          && id.matches('^[A-Za-z0-9_-]{1,128}:[A-Za-z0-9_-]{1,128}$')
+          && (!existsAfter(classMemberPath(schoolId, id.split(':')[0], id.split(':')[1]))
+            || getAfter(classMemberPath(schoolId, id.split(':')[0], id.split(':')[1])).data.role != 'teacher');
       }
 
       match /directory/{uid} {
-        allow read: if belongsToSchool(schoolId);
+        allow read: if belongsToSchool(schoolId) && activeAccount(request.auth.uid);
         allow create, update: if belongsToSchool(schoolId)
           && request.auth.uid == uid
           && activeAccount(uid)
@@ -706,6 +1331,26 @@ service cloud.firestore {
             && schoolProfile(data.recipientId).schoolId == schoolId;
         }
 
+        function startsDirectConversation() {
+          let data = request.resource.data;
+          let recipient = schoolProfile(data.recipientId);
+          return data.keys().hasOnly([
+              'participants', 'senderId', 'recipientId', 'senderName', 'recipientName',
+              'status', 'createdAt', 'updatedAt'
+            ])
+            && verifiedEmail()
+            && moderationUidOk(data.senderId) && moderationUidOk(data.recipientId)
+            && data.senderId == request.auth.uid
+            && matchesSortedPair(data)
+            && canContact(schoolId, data.senderId, data.recipientId)
+            && recipient.schoolId == schoolId
+            && data.senderName == userData().name
+            && data.recipientName == get(/databases/$(database)/documents/schools/$(schoolId)/directory/$(data.recipientId)).data.name
+            && data.status == 'accepted'
+            && data.createdAt == request.time
+            && data.updatedAt == request.time;
+        }
+
         function respondsToPendingRequest() {
           let data = request.resource.data;
           let changes = data.diff(resource.data).affectedKeys();
@@ -733,9 +1378,11 @@ service cloud.firestore {
           && request.auth.uid in pairId.split(':');
         allow list: if belongsToSchool(schoolId)
           && request.auth.uid in resource.data.participants;
-        allow create: if belongsToSchool(schoolId) && sendsPendingRequest();
+        allow create: if belongsToSchool(schoolId)
+          && (startsDirectConversation() || sendsPendingRequest());
         allow update: if belongsToSchool(schoolId)
-          && ((resource.data.status == 'canceled' && sendsPendingRequest())
+          && ((resource.data.status != 'accepted' && startsDirectConversation())
+            || (resource.data.status == 'canceled' && sendsPendingRequest())
             || respondsToPendingRequest());
         allow delete: if false;
 
@@ -772,53 +1419,11 @@ service cloud.firestore {
               && data.createdAt == request.time;
           }
 
-          function validMessageText(text) {
-            return communityTextOk(text, 4000) && !text.matches('^\\s*$');
-          }
-
           function validReply(target) {
             return target is string && target != messageId
               && target.matches('^[A-Za-z0-9_-]{1,128}:[A-Za-z0-9]{20}$')
               && get(/databases/$(database)/documents/schools/$(schoolId)/friendRequests/$(pairId)/messages/$(target))
                   .data.get('unsentAt', null) == null;
-          }
-
-          function ownsRecentMessage(window) {
-            return resource.data.senderId == request.auth.uid
-              && request.time >= resource.data.createdAt
-              && request.time - resource.data.createdAt <= duration.value(window, 's');
-          }
-
-          function editsMessage() {
-            let next = request.resource.data;
-            let earlier = resource.data.get('editHistory', []);
-            return ownsRecentMessage(900)
-              && earlier.size() < 5 && resource.data.text != ''
-              && next.diff(resource.data).affectedKeys().hasOnly(['text', 'editHistory', 'editedAt'])
-              && next.text != resource.data.text && validMessageText(next.text)
-              && next.editHistory == earlier.concat([resource.data.text])
-              && next.editedAt == request.time;
-          }
-
-          function unsendsMessage() {
-            let next = request.resource.data;
-            return ownsRecentMessage(120)
-              && next.diff(resource.data).affectedKeys().hasOnly([
-                'text', 'unsentAt', 'photo', 'editedAt', 'editHistory', 'reactions'
-              ])
-              && next.text == '' && next.get('unsentAt', null) == request.time
-              && !next.keys().hasAny(['photo', 'editedAt', 'editHistory', 'reactions']);
-          }
-
-          function reactsToMessage() {
-            let uid = request.auth.uid;
-            let next = request.resource.data;
-            let previous = resource.data.get('reactions', {});
-            let reactions = next.reactions;
-            return next.diff(resource.data).affectedKeys().hasOnly(['reactions'])
-              && reactions is map && reactions.size() <= 2
-              && reactions.diff(previous).affectedKeys().hasOnly([uid])
-              && (!(uid in reactions) || reactions[uid] in ['❤️', '👍', '👎', '😂', '‼️', '❓']);
           }
 
           allow get: if messageParticipant();
@@ -827,7 +1432,7 @@ service cloud.firestore {
           allow update: if messageParticipant()
             && resource.data.get('unsentAt', null) == null
             && canContact(schoolId, pairId.split(':')[0], pairId.split(':')[1])
-            && (editsMessage() || unsendsMessage() || reactsToMessage());
+            && (editsMessage() || unsendsMessage() || reactsToMessage(2));
           allow delete: if false;
         }
       }
@@ -849,7 +1454,13 @@ service cloud.firestore {
         && request.auth.uid == uid
         && activeAccount(uid)
         && profileOk()
-        && request.resource.data.schoolId == resource.data.schoolId;
+        && request.resource.data.schoolId == resource.data.schoolId
+        && request.resource.data.grade == resource.data.grade;
+      allow update: if isSchoolAdministrator(resource.data.schoolId)
+        && activeAccount(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['grade', 'updatedAt'])
+        && request.resource.data.grade in [9, 10, 11, 12]
+        && request.resource.data.updatedAt == request.time;
       allow delete: if false;
 
       match /schools/{schoolId} {
@@ -859,6 +1470,30 @@ service cloud.firestore {
           && activeAccount(uid)
           && noSecrets(request.resource.data);
         allow delete: if false;
+
+        match /chatPreferences/{conversationId} {
+          allow get, list: if belongsToSchool(schoolId) && request.auth.uid == uid
+            && activeAccount(uid);
+          allow create, update: if belongsToSchool(schoolId)
+            && request.auth.uid == uid && activeAccount(uid)
+            && moderationDocumentIdOk(conversationId)
+            && request.resource.data.keys().hasOnly(['pinned', 'muted', 'updatedAt'])
+            && request.resource.data.get('pinned', false) is bool
+            && request.resource.data.get('muted', false) is bool
+            && request.resource.data.updatedAt == request.time;
+        }
+
+        match /pushDevices/{deviceId} {
+          allow get: if belongsToSchool(schoolId) && request.auth.uid == uid
+            && activeAccount(uid);
+          allow create, update: if belongsToSchool(schoolId) && request.auth.uid == uid
+            && activeAccount(uid) && moderationDocumentIdOk(deviceId)
+            && request.resource.data.keys().hasOnly(['fid', 'updatedAt'])
+            && request.resource.data.fid is string
+            && request.resource.data.fid.matches('^[A-Za-z0-9_-]{22}$')
+            && request.resource.data.updatedAt == request.time;
+          allow delete: if signedIn() && request.auth.uid == uid;
+        }
 
         match /blocked/{peerUid} {
           function ownsBlockList() {

@@ -19,6 +19,9 @@ import 'src/school_auth_page.dart';
 import 'src/preview_shell.dart';
 import 'src/preview_theme.dart';
 import 'src/data/firestore_repositories.dart';
+import 'src/data/school_post_categories.dart';
+import 'src/data/school_post_review.dart';
+import 'src/data/school_chat_groups.dart';
 import 'src/data/school_registry.dart';
 import 'src/data/support_requests.dart';
 import 'src/data/sync_codec.dart';
@@ -104,6 +107,13 @@ Future<void> runCompass({
   final preferences = SharedPreferencesAsync();
   Map<String, Object?> saved = {};
   try {
+    const catalogueRefresh = 'compass.cache.schoolCatalogue.v2';
+    if (!demoBuild &&
+        !startInDemo &&
+        await preferences.getBool(catalogueRefresh) != true) {
+      await preferences.remove('compass.catalog.schools');
+      await preferences.setBool(catalogueRefresh, true);
+    }
     final all = await preferences.getAll();
     saved = {
       for (final entry in all.entries)
@@ -407,6 +417,23 @@ class _CompassAppState extends State<CompassApp> {
             repository: _registration,
             canReviewApplications: platform.canReview,
             schools: schools,
+            groupsForSchool: (schoolId) => SchoolChatGroups(
+              FirebaseFirestore.instance,
+              schoolId,
+              user.uid,
+            ),
+            postReviewForSchool: (schoolId) => FirebaseSchoolPostReview(
+              firestore: FirebaseFirestore.instance,
+              auth: auth,
+              schoolId: schoolId,
+              uid: user.uid,
+            ),
+            postCategoriesForSchool: (schoolId) => FirebaseSchoolPostCategories(
+              firestore: FirebaseFirestore.instance,
+              schoolId: schoolId,
+              mayManage: () async =>
+                  schools.any((school) => school.id == schoolId),
+            ),
             watchSupportMessages: platform.canReadSupport
                 ? FirebaseSupportRequests(FirebaseFirestore.instance).watchInbox
                 : null,
@@ -703,53 +730,76 @@ class _CompassAppState extends State<CompassApp> {
   Future<void> _chooseSchool(BuildContext context) async {
     if (_choosingSchool) return;
     _choosingSchool = true;
+    final navigator = Navigator.of(context);
+    late final MaterialPageRoute<void> pickerRoute;
+    pickerRoute = MaterialPageRoute(
+      builder: (pickerContext) => _SchoolPicker(
+        loadSchools: _loadSchools,
+        currentSchool: _school,
+        production: !_demoActive,
+        onRegister: _firebaseEnabled
+            ? () => _registerSchool(pickerContext)
+            : null,
+        onSelect: (school) =>
+            _signInToSelectedSchool(navigator, pickerRoute, school),
+      ),
+    );
     try {
-      final school = await Navigator.of(context).push<DemoSchool>(
-        MaterialPageRoute(
-          builder: (pickerContext) => _SchoolPicker(
-            loadSchools: _loadSchools,
-            production: !_demoActive,
-            onRegister: _firebaseEnabled
-                ? () => _registerSchool(pickerContext)
-                : null,
-          ),
-        ),
-      );
-      if (!mounted || school == null || !context.mounted) return;
-      if (_school?.id == school.id && _account != null) return;
-      if (_firebaseEnabled && _account != null) {
-        await _logout();
-        if (!context.mounted) return;
-      }
-      _initializeSchool(school);
-      final existing = _accountsBySchool[school.id]!.find(
-        _stored['compass.preview.${school.id}.session'] as String? ?? '',
-      );
-      final account =
-          existing ??
-          await Navigator.of(context).push<LocalAccount>(
-            MaterialPageRoute(
-              builder: (authContext) => SchoolAuthPage(
-                school: school,
-                accounts: _accountsBySchool[school.id]!,
-                pendingAccountActions: _firebaseEnabled
-                    ? _unlinkedAccountActions(authContext)
-                    : null,
-              ),
-            ),
-          );
-      if (!mounted || account == null) return;
-      try {
-        await _enterSchool(school, account);
-      } catch (error) {
-        debugPrint('Could not save selected school: $error');
-        if (!context.mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not remember this school.')),
-        );
-      }
+      await navigator.push(pickerRoute);
     } finally {
       _choosingSchool = false;
+    }
+  }
+
+  Future<void> _signInToSelectedSchool(
+    NavigatorState navigator,
+    Route<void> picker,
+    DemoSchool school,
+  ) async {
+    if (_school?.id == school.id && _account != null) {
+      navigator.pop();
+      return;
+    }
+    final switchingRemoteAccount = _firebaseEnabled && _account != null;
+    if (switchingRemoteAccount) await _logout();
+    if (!mounted || !picker.isCurrent) return;
+    _initializeSchool(school);
+    final accounts = _accountsBySchool[school.id]!;
+    final existing = accounts.find(
+      _stored['compass.preview.${school.id}.session'] as String? ?? '',
+    );
+    if (existing != null) {
+      await _enterSchool(school, existing);
+      if (picker.isCurrent) navigator.popUntil((route) => route.isFirst);
+      return;
+    }
+    await navigator.push<void>(
+      MaterialPageRoute(
+        builder: (authContext) => SchoolAuthPage(
+          school: school,
+          accounts: accounts,
+          pendingAccountActions: _firebaseEnabled
+              ? _unlinkedAccountActions(authContext)
+              : null,
+          onAuthenticated: (account) async {
+            await _enterSchool(school, account);
+            if (!authContext.mounted || !navigator.mounted) return;
+            // The campus is ready underneath the login route. Drop the
+            // picker before returning so neither entry screen flashes.
+            if (picker.isActive) navigator.removeRoute(picker);
+            if (ModalRoute.of(authContext)?.isCurrent == true) {
+              navigator.popUntil((route) => route.isFirst);
+            }
+          },
+        ),
+      ),
+    );
+    if (switchingRemoteAccount &&
+        mounted &&
+        _account == null &&
+        navigator.mounted &&
+        picker.isCurrent) {
+      navigator.popUntil((route) => route.isFirst);
     }
   }
 
@@ -1015,10 +1065,14 @@ class _SchoolPicker extends StatefulWidget {
   const _SchoolPicker({
     required this.loadSchools,
     required this.production,
+    required this.currentSchool,
+    required this.onSelect,
     this.onRegister,
   });
   final Future<List<DemoSchool>> Function() loadSchools;
   final bool production;
+  final DemoSchool? currentSchool;
+  final Future<void> Function(DemoSchool) onSelect;
   final Future<void> Function()? onRegister;
   @override
   State<_SchoolPicker> createState() => _SchoolPickerState();
@@ -1026,6 +1080,7 @@ class _SchoolPicker extends StatefulWidget {
 
 class _SchoolPickerState extends State<_SchoolPicker> {
   String _query = '';
+  bool _selecting = false;
   late Future<List<DemoSchool>> _schools = widget.loadSchools();
 
   @override
@@ -1074,6 +1129,18 @@ class _SchoolPickerState extends State<_SchoolPicker> {
     }
   }
 
+  Future<void> _select(DemoSchool school) async {
+    if (_selecting) return;
+    setState(() => _selecting = true);
+    try {
+      await widget.onSelect(school);
+    } catch (_) {
+      if (mounted) showAppError(context, 'Could not open this school.');
+    } finally {
+      if (mounted) setState(() => _selecting = false);
+    }
+  }
+
   Widget _catalog(BuildContext context, List<DemoSchool> schools) {
     final theme = Theme.of(context);
     final secondaryText = theme.textTheme.bodyMedium?.copyWith(
@@ -1093,7 +1160,10 @@ class _SchoolPickerState extends State<_SchoolPicker> {
     return ContentColumn(
       maxWidth: 560,
       children: [
-        Text('Find your school', style: theme.textTheme.headlineLarge),
+        Text(
+          widget.currentSchool == null ? 'Find your school' : 'Switch school',
+          style: theme.textTheme.headlineLarge,
+        ),
         const SizedBox(height: 28),
         TextField(
           decoration: const InputDecoration(
@@ -1133,8 +1203,10 @@ class _SchoolPickerState extends State<_SchoolPicker> {
                   : shortSchoolName(results[i]),
               style: Theme.of(context).textTheme.titleLarge,
             ),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.pop(context, results[i]),
+            trailing: results[i].id == widget.currentSchool?.id
+                ? Icon(Icons.check_rounded, color: theme.colorScheme.primary)
+                : const Icon(Icons.chevron_right),
+            onTap: _selecting ? null : () => _select(results[i]),
           ),
         ],
         if (widget.production) ...[

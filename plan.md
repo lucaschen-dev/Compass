@@ -7,20 +7,27 @@ Continue the existing Flutter app and preserve school-scoped data.
 - Minimal outline Compass branding and restrained Inter Light typography. Compass is centered at the top of the welcome; Find Your School is centered on the page. No welcome artwork or promotional small text.
 - Alphabetical searchable school picker for Alderline and Cedarbrook.
 - Firebase sign-in for the two fictional schools, including Google sign-in and name/grade onboarding. Setup and recovery email delivery is pending.
-- Continuous Compass/school arrival into the shared header, with stable color/type and reduced-motion support. Desktop navigation selects the full icon-and-label row.
-- Four-page navigation; the personal center is upper left, and theme controls are inside its settings.
-- Home includes Latest/For you, six Buckley-inspired post categories, new subtags, topic recommendations, saved/my posts, comments, anonymous posting, targeted questions, priorities, gallery images, and drafts. Existing peer/club/event preference recommendations remain available inside Home.
-- First week on Home links to the calendar, advisers and classrooms, clubs, and school connections.
+- The school mark moves into the circular Chat button during arrival, with reduced-motion support. Desktop navigation selects the full icon-and-label row.
+- Academics opens the student home with a short list for assignments, attendance, and classes. Course pages include bulletins, topics, assignments, individual grades, and student submissions with optional files. Attendance shows a single summary across classes.
+- Community puts posts first, with a compact toolbar and school shortcuts. Calendar, photos, contacts, clubs, and events remain accessible from Community.
+- First week on Community links to the calendar, advisers and classrooms, clubs, and school connections.
 - Campus photos collects dated Photo Gallery posts, with sample organization albums and compressed school-shared uploads.
 - A centered editable profile with Posts/Saved/About sections and a Privacy screen for blocked demo chats.
-- Guide is divided into Dress code, Grade, Faculty & classrooms, Campus life, and Course catalog.
-- Firebase accounts can send same-school friend requests by Compass code or through the opt-in directory. Accepted friends can send text and photos, reply, react, edit, and undo send. Mac uses a floating chat launcher with a two-pane workspace. The internal build retains local demo conversations.
-- Courses has live WebCal connection, local import, Month/Week/Day views, offline snapshots, and collapsed manual Graduation Requirements.
+- Resources uses a responsive card board for campus references and course information, with school-owned links managed through Firebase.
+- Contact splits the school directory into Faculty and Student and opens a direct conversation from search. Name visibility and school blocks are managed per account. A school crest anchors the chat button on iPhone and Mac.
+- School administrators manage Community post categories. Important posts appear in their own section, and Profile keeps bookmarks.
+- Chat includes the school and enrolled grade groups, plus groups created by school members. School administrators own the school and grade groups. Students can pin and mute individual conversations or groups.
+- Every post passes the text check. School administrators can enable a private review queue for text posts. They can also review photo albums.
+- The registration form explains square logo requirements and previews the transparent PNG before submission.
+
+- Academics puts the school calendar and manual graduation requirements under Planning. The calendar keeps WebCal, local import, Month/Week/Day views, and offline snapshots.
 - Maintain and publish the existing fixed Site, then push the reviewed source changes to GitHub.
 
 ## Verification
 
-Review entry/login, Home, profile/settings, Guide, Chat, and Courses at phone and desktop widths in light/dark themes. Check school/account isolation, saved state after restart, incorrect passwords/domains, failed writes, calendar retry/cache behavior, and existing requirement totals. Validate the hosted gateway and static assets after publication. Never commit personal calendar links, imports, or credentials.
+Review entry/login, Academics, Community, profile/settings, Resources, and Chat at phone and desktop widths in light/dark themes. Check school/account isolation, saved state after restart, incorrect passwords/domains, failed writes, calendar retry/cache behavior, and existing requirement totals. Validate the hosted gateway and static assets after publication. Never commit personal calendar links, imports, or credentials.
+
+[School platform roadmap](docs/school-platform-roadmap.md)
 
 ## Later / needs external services
 

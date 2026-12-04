@@ -14,7 +14,7 @@ import 'fixtures/calendar_fixtures.dart';
 
 void main() {
   testWidgets(
-    'calendar, collapsed requirements and Guide catalog survive restart with school isolation',
+    'calendar, requirements and Resources catalog survive restart with school isolation',
     (tester) async {
       final original = SharedPreferencesAsyncPlatform.instance;
       SharedPreferencesAsyncPlatform.instance =
@@ -49,13 +49,22 @@ void main() {
         2,
       );
       await boot(tester);
-      await destination(tester, 'Courses');
-      expect(find.text('Academics'), findsNothing);
-      expect(find.text('alderline calendar event'), findsOneWidget);
+      Future<void> openCalendar() async {
+        await destination(tester, 'Resources');
+        await tapVisible(tester, find.text('School calendar'));
+      }
+
+      expect(find.text('Environmental Science'), findsOneWidget);
       expect(find.text('English'), findsNothing);
-      await tapVisible(tester, find.text('Graduation Requirements'));
+      expect(find.text('Graduation requirements'), findsNothing);
+      await destination(tester, 'Resources');
+      await tapVisible(tester, find.text('Graduation requirements'));
       expect(find.text('English'), findsOneWidget);
       expect(find.text('2 years of 4 years'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await openCalendar();
+      expect(find.text('alderline calendar event'), findsOneWidget);
       await tapVisible(tester, find.byTooltip('Previous month'));
       await tapVisible(tester, find.text('Today'));
       expect(
@@ -64,7 +73,9 @@ void main() {
         ),
         2,
       );
-      await destination(tester, 'Guide');
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await destination(tester, 'Resources');
       await tapVisible(tester, find.text('Course catalog'));
       await tester.enterText(find.byType(TextField), 'Biology');
       await tester.pump();
@@ -73,11 +84,11 @@ void main() {
       await tester.pageBack();
       await tester.pumpAndSettle();
       await switchSchool(tester, 'Cedarbrook');
-      await destination(tester, 'Courses');
+      await openCalendar();
       expect(find.text('cedarbrook calendar event'), findsOneWidget);
       expect(find.text('alderline calendar event'), findsNothing);
       await boot(tester);
-      await destination(tester, 'Courses');
+      await openCalendar();
       expect(find.text('cedarbrook calendar event'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },

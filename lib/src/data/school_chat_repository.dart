@@ -10,6 +10,30 @@ const schoolChatMessageLimit = 4000;
 const schoolChatMessagePageSize = 50;
 const schoolChatPhotoLimit = 262144;
 
+class SchoolChatRoom {
+  const SchoolChatRoom(this.id, this.name, {this.ownerId});
+
+  final String id, name;
+  final String? ownerId;
+
+  static List<SchoolChatRoom> forStudent(String schoolName, int? grade) => [
+    SchoolChatRoom('campus:school', schoolName),
+    if (grade != null && grade >= 9 && grade <= 12)
+      SchoolChatRoom('campus:grade-$grade', 'Grade $grade'),
+  ];
+
+  static List<SchoolChatRoom> forSchool(String schoolName) => [
+    SchoolChatRoom('campus:school', schoolName),
+    for (var grade = 9; grade <= 12; grade++)
+      SchoolChatRoom('campus:grade-$grade', 'Grade $grade'),
+  ];
+
+  static String? roomId(String conversationId) =>
+      conversationId.startsWith('campus:')
+      ? conversationId.substring('campus:'.length)
+      : null;
+}
+
 class SchoolChatMessage {
   const SchoolChatMessage({
     required this.id,
@@ -17,6 +41,7 @@ class SchoolChatMessage {
     required this.text,
     required this.createdAt,
     this.replyTo,
+    this.senderName,
     this.photo,
     this.unsent = false,
     this.reactions = const {},
@@ -25,7 +50,7 @@ class SchoolChatMessage {
 
   final String id, senderId, text;
   final DateTime createdAt;
-  final String? replyTo, photo;
+  final String? replyTo, photo, senderName;
   final bool unsent;
   final Map<String, String> reactions;
   final List<String> editHistory;
@@ -113,6 +138,12 @@ class FirebaseSchoolChatRepository implements SchoolChatRepository {
   }
 
   CollectionReference<Map<String, dynamic>> _messages(String friendUid) {
+    if (SchoolChatRoom.roomId(friendUid) case final room?) {
+      return _friendRequests.parent!
+          .collection('groupChats')
+          .doc(room)
+          .collection('messages');
+    }
     if (uid == friendUid || !_validUid.hasMatch(friendUid)) {
       throw const SchoolChatActionException('Choose an accepted friend.');
     }
@@ -143,6 +174,7 @@ class FirebaseSchoolChatRepository implements SchoolChatRepository {
       return SchoolChatMessage(
         id: doc.id,
         senderId: senderId,
+        senderName: data['senderName'] as String?,
         text: text,
         createdAt: createdAt.toDate(),
         replyTo: data['replyTo'] as String?,
@@ -214,6 +246,7 @@ class FirebaseSchoolChatRepository implements SchoolChatRepository {
     }
 
     final ref = _messages(friendUid).doc('$uid:$messageId');
+    final group = SchoolChatRoom.roomId(friendUid) != null;
     // Users can retry when the acknowledgement is lost. Read the same document
     // first so the retry cannot overwrite a delivered message or add a duplicate.
     try {
@@ -235,8 +268,16 @@ class FirebaseSchoolChatRepository implements SchoolChatRepository {
             'This message was already sent. Start a new message.',
           );
         }
+        String? senderName;
+        if (group) {
+          final profile = await transaction.get(
+            firestore.collection('users').doc(uid),
+          );
+          senderName = profile.data()?['name'] as String?;
+        }
         transaction.set(ref, {
           'senderId': uid,
+          if (group) 'senderName': senderName,
           'text': body,
           'createdAt': FieldValue.serverTimestamp(),
           'replyTo': ?replyTo,
@@ -245,8 +286,10 @@ class FirebaseSchoolChatRepository implements SchoolChatRepository {
       });
     } on FirebaseException catch (error) {
       if (error.code == 'permission-denied') {
-        throw const SchoolChatActionException(
-          'Messaging is unavailable with this person.',
+        throw SchoolChatActionException(
+          group
+              ? 'Messaging is unavailable in this group.'
+              : 'Messaging is unavailable with this person.',
         );
       }
       rethrow;

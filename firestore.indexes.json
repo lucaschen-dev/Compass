@@ -27,6 +27,18 @@
       "indexes": []
     },
     {
+      "collectionGroup": "assignmentFiles",
+      "fieldPath": "bytes",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "records",
+      "fieldPath": "attendanceScope",
+      "indexes": [
+        { "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }
+      ]
+    },
+    {
       "collectionGroup": "blocked",
       "fieldPath": "targetUid",
       "indexes": [

@@ -81,9 +81,14 @@ class CompassWordmark extends StatelessWidget {
 }
 
 class SchoolMark extends StatelessWidget {
-  const SchoolMark({super.key, required this.school, this.size = 30});
+  const SchoolMark({super.key, required this.school, this.size = 30})
+    : circular = false;
+  const SchoolMark.badge({super.key, required this.school, required this.size})
+    : circular = true;
+
   final DemoSchool school;
   final double size;
+  final bool circular;
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -94,8 +99,20 @@ class SchoolMark extends StatelessWidget {
       'cedarbrook' => Icons.water_outlined,
       _ => Icons.school_outlined,
     };
-    final glyph = Icon(mark, size: size * .68, color: accent);
+    final glyph = Icon(
+      mark,
+      size: size * (circular ? .54 : .68),
+      color: accent,
+    );
     final logo = school.logoBytes;
+    final radius = BorderRadius.circular(size * .3);
+    final artwork = logo == null
+        ? glyph
+        : Image.memory(
+            logo,
+            fit: BoxFit.contain,
+            errorBuilder: (_, _, _) => glyph,
+          );
     return Semantics(
       label: '${school.name} logo',
       child: Container(
@@ -105,18 +122,17 @@ class SchoolMark extends StatelessWidget {
           color: school.brandColor == null
               ? colors.primaryContainer
               : Color.alphaBlend(accent.withValues(alpha: .14), colors.surface),
-          borderRadius: BorderRadius.circular(size * .3),
+          shape: circular ? BoxShape.circle : BoxShape.rectangle,
+          borderRadius: circular ? null : radius,
         ),
-        child: logo == null
-            ? glyph
-            : ClipRRect(
-                borderRadius: BorderRadius.circular(size * .3),
-                child: Image.memory(
-                  logo,
-                  fit: BoxFit.contain,
-                  errorBuilder: (_, _, _) => glyph,
+        child: circular
+            ? ClipOval(
+                child: Padding(
+                  padding: EdgeInsets.all(logo == null ? 0 : size * .145),
+                  child: artwork,
                 ),
-              ),
+              )
+            : ClipRRect(borderRadius: radius, child: artwork),
       ),
     );
   }
