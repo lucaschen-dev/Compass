@@ -74,40 +74,40 @@ Future<Uint8List> prepareSchoolLogo(Uint8List source) async {
       'Choose a logo up to $schoolLogoSourceLimitLabel.',
     );
   }
-  final buffer = await ui.ImmutableBuffer.fromUint8List(source);
   try {
-    final descriptor = await ui.ImageDescriptor.encoded(buffer);
-    try {
-      if (descriptor.width != descriptor.height) {
-        throw const SchoolRegistrationException(
-          'The logo must be square. Choose an image with equal width and height.',
-        );
-      }
-      final edge = descriptor.width.clamp(1, 720);
-      final codec = await descriptor.instantiateCodec(
-        targetWidth: edge,
-        targetHeight: edge,
-      );
-      try {
-        final frame = (await codec.getNextFrame()).image;
-        try {
-          final bytes = (await frame.toByteData(
-            format: ui.ImageByteFormat.rawRgba,
-          ))!;
-          final pixels = bytes.buffer.asUint8List(
-            bytes.offsetInBytes,
-            bytes.lengthInBytes,
+    final buffer = await ui.ImmutableBuffer.fromUint8List(source);
+    // Encoded ImageDescriptor dimensions are unavailable in browsers, so read
+    // them while sizing the codec. This call also disposes the buffer.
+    final codec = await ui.instantiateImageCodecWithSize(
+      buffer,
+      getTargetSize: (width, height) {
+        if (width != height) {
+          throw const SchoolRegistrationException(
+            'The logo must be square. Choose an image with equal width and height.',
           );
-          _clearLogoBackground(pixels, edge);
-          return await _encodeLogo(pixels, edge);
-        } finally {
-          frame.dispose();
         }
+        final edge = width.clamp(1, 720);
+        return ui.TargetImageSize(width: edge, height: edge);
+      },
+    );
+    try {
+      final frame = (await codec.getNextFrame()).image;
+      try {
+        final edge = frame.width;
+        final bytes = (await frame.toByteData(
+          format: ui.ImageByteFormat.rawRgba,
+        ))!;
+        final pixels = bytes.buffer.asUint8List(
+          bytes.offsetInBytes,
+          bytes.lengthInBytes,
+        );
+        _clearLogoBackground(pixels, edge);
+        return await _encodeLogo(pixels, edge);
       } finally {
-        codec.dispose();
+        frame.dispose();
       }
     } finally {
-      descriptor.dispose();
+      codec.dispose();
     }
   } on SchoolRegistrationException {
     rethrow;
@@ -115,8 +115,6 @@ Future<Uint8List> prepareSchoolLogo(Uint8List source) async {
     throw const SchoolRegistrationException(
       'Choose a valid square PNG, JPEG, or WebP image.',
     );
-  } finally {
-    buffer.dispose();
   }
 }
 

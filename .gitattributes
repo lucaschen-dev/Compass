@@ -1,0 +1,7 @@
+# Store and check out text with LF so files Flutter generates on Windows
+# don't show as changed. Git detects binary files automatically.
+* text=auto eol=lf
+
+# Windows scripts need CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf

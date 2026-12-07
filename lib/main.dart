@@ -64,6 +64,11 @@ Iterable<String> _requirementIdsFor(DemoSchool school) => {
   for (final requirement in school.ucRequirements) requirement.id,
 };
 
+// The built-in requirements come from Buckley's own schoolrequirements.pdf.
+// Registry IDs change if a school registers again, so match its name.
+bool _isBuckley(RegisteredSchool school) =>
+    school.name.trim().toLowerCase() == 'the buckley school';
+
 DemoSchool _schoolFromRegistry(RegisteredSchool school) => DemoSchool(
   id: school.id,
   name: school.name,
@@ -91,8 +96,10 @@ DemoSchool _schoolFromRegistry(RegisteredSchool school) => DemoSchool(
   conversations: const [],
   guide: const [],
   courses: const [],
-  graduationRequirements: const [],
-  ucRequirements: const [],
+  graduationRequirements: _isBuckley(school)
+      ? highSchoolGraduationRequirements
+      : const [],
+  ucRequirements: _isBuckley(school) ? ucAdmissionRequirements : const [],
 );
 
 Future<void> main() => runCompass(demoBuild: compassDemoBuild);
