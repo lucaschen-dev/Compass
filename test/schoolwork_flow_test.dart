@@ -42,7 +42,7 @@ void main() {
         AttendanceStatus.late,
       );
       await boot(tester);
-      expect(find.text('My school day'), findsOneWidget);
+      expect(find.text('Student'), findsOneWidget);
       expect(find.byTooltip('Preview as'), findsNothing);
       expect(find.text('Manage roster'), findsNothing);
       expect(find.text('Environmental Science'), findsOneWidget);

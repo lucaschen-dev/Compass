@@ -104,7 +104,6 @@ class _SchoolResourcesPageState extends State<SchoolResourcesPage> {
       future: _canManage,
       builder: (context, permission) {
         final canManage = permission.data == true;
-        final theme = Theme.of(context);
         final cards = <_ResourceCard>[
           for (final link in snapshot.data ?? const <SchoolResource>[])
             if (_matches(link.title, '${link.summary} ${link.category.label}'))
@@ -173,32 +172,17 @@ class _SchoolResourcesPageState extends State<SchoolResourcesPage> {
                 onOpen: () => _openSection(section.title),
               ),
         ];
-        return ContentColumn(
-          maxWidth: 1120,
-          padding: EdgeInsets.fromLTRB(
-            24,
-            22,
-            24,
-            84 + MediaQuery.paddingOf(context).bottom,
-          ),
+        return CampusPageColumn(
+          title: 'Resources',
+          actions: [
+            if (canManage)
+              IconButton(
+                tooltip: 'Add resource',
+                onPressed: () => _edit(),
+                icon: const Icon(CupertinoIcons.plus),
+              ),
+          ],
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Resources',
-                    style: theme.textTheme.headlineMedium,
-                  ),
-                ),
-                if (canManage)
-                  IconButton(
-                    tooltip: 'Add resource',
-                    onPressed: () => _edit(),
-                    icon: const Icon(CupertinoIcons.plus),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 14),
             TextField(
               decoration: compassSearchDecoration(context, 'Search resources'),
               onChanged: (value) =>

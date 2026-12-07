@@ -101,90 +101,76 @@ class _CommunityFeedState extends State<CommunityFeed> {
     final important = posts.where((post) => post.important);
     final regular = posts.where((post) => !post.important);
     final showExtras = category == null && _query.isEmpty;
-    return ContentColumn(
-      padding: EdgeInsets.fromLTRB(
-        20,
-        17,
-        20,
-        (widget.bottomPadding ?? 84) + MediaQuery.paddingOf(context).bottom,
-      ),
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                'Community',
-                style: theme.textTheme.headlineLarge?.copyWith(
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: -.8,
-                ),
-              ),
-            ),
-            IconButton(
-              tooltip: _searchOpen ? 'Close search' : 'Search posts',
-              onPressed: () => setState(() {
-                _searchOpen = !_searchOpen;
-                if (!_searchOpen) _query = '';
-              }),
-              icon: Icon(
-                _searchOpen ? CupertinoIcons.xmark : CupertinoIcons.search,
-                size: 20,
-              ),
-            ),
-            if (categories.isNotEmpty || widget.onRefreshPhotos != null)
-              PopupMenuButton<String>(
-                tooltip: 'Post options',
-                icon: Icon(
-                  CupertinoIcons.line_horizontal_3_decrease_circle,
-                  size: 20,
-                  color: category == null ? null : colors.primary,
-                ),
-                onSelected: (value) {
-                  if (value == 'refresh') {
-                    unawaited(widget.onRefreshPhotos?.call());
-                  } else {
-                    setState(
-                      () => _category = value == 'all'
-                          ? null
-                          : value.substring(9),
-                    );
-                  }
-                },
-                itemBuilder: (_) => [
-                  if (categories.isNotEmpty) ...[
-                    CheckedPopupMenuItem(
-                      value: 'all',
-                      checked: category == null,
-                      child: const Text('All posts'),
-                    ),
-                    for (final item in categories)
-                      CheckedPopupMenuItem(
-                        value: 'category:${item.id}',
-                        checked: category == item.id,
-                        child: Text(item.name),
-                      ),
-                  ],
-                  if (widget.onRefreshPhotos != null)
-                    const PopupMenuItem(
-                      value: 'refresh',
-                      child: Text('Refresh posts'),
-                    ),
-                ],
-              ),
-            IconButton(
-              tooltip: 'Create a post',
-              color: colors.primary,
-              onPressed: () => openPostComposer(
-                context,
-                c,
-                submitGalleryPost: widget.submitGalleryPost,
-                postReview: widget.postReview,
-              ),
-              icon: const Icon(CupertinoIcons.square_pencil, size: 22),
-            ),
-          ],
+    return CampusPageColumn(
+      title: 'Community',
+      contentWidth: 720,
+      bottomPadding: widget.bottomPadding ?? 84,
+      actions: [
+        IconButton(
+          tooltip: _searchOpen ? 'Close search' : 'Search posts',
+          onPressed: () => setState(() {
+            _searchOpen = !_searchOpen;
+            if (!_searchOpen) _query = '';
+          }),
+          icon: Icon(
+            _searchOpen ? CupertinoIcons.xmark : CupertinoIcons.search,
+            size: compassActionIconSize,
+          ),
         ),
-        const SizedBox(height: 5),
+        if (categories.isNotEmpty || widget.onRefreshPhotos != null)
+          PopupMenuButton<String>(
+            tooltip: 'Post options',
+            icon: Icon(
+              CupertinoIcons.line_horizontal_3_decrease_circle,
+              size: compassActionIconSize,
+              color: category == null ? null : colors.primary,
+            ),
+            onSelected: (value) {
+              if (value == 'refresh') {
+                unawaited(widget.onRefreshPhotos?.call());
+              } else {
+                setState(
+                  () => _category = value == 'all' ? null : value.substring(9),
+                );
+              }
+            },
+            itemBuilder: (_) => [
+              if (categories.isNotEmpty) ...[
+                CheckedPopupMenuItem(
+                  value: 'all',
+                  checked: category == null,
+                  child: const Text('All posts'),
+                ),
+                for (final item in categories)
+                  CheckedPopupMenuItem(
+                    value: 'category:${item.id}',
+                    checked: category == item.id,
+                    child: Text(item.name),
+                  ),
+              ],
+              if (widget.onRefreshPhotos != null)
+                const PopupMenuItem(
+                  value: 'refresh',
+                  child: Text('Refresh posts'),
+                ),
+            ],
+          ),
+        IconButton(
+          tooltip: 'Create a post',
+          color: colors.primary,
+          onPressed: () => openPostComposer(
+            context,
+            c,
+            submitGalleryPost: widget.submitGalleryPost,
+            postReview: widget.postReview,
+          ),
+          icon: const Icon(
+            CupertinoIcons.square_pencil,
+            size: compassActionIconSize,
+          ),
+        ),
+      ],
+      children: [
         Row(
           children: [
             for (final (label, onTap) in [

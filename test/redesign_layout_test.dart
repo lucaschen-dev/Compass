@@ -234,7 +234,21 @@ void main() {
         await prefs.setString('compass.preview.theme', brightness.name);
         await boot(tester);
         expect(find.text('Environmental Science'), findsOneWidget);
+        final heading = find.byKey(const ValueKey('campus-page-title'));
+        final studentHeading = tester.widget<Text>(heading);
+        final studentHeadingRect = tester.getRect(heading);
+        expect(studentHeading.data, 'Student');
+        void expectAlignedHeading(String title) {
+          final pageHeading = tester.widget<Text>(heading);
+          final pageHeadingRect = tester.getRect(heading);
+          expect(pageHeading.data, title);
+          expect(pageHeading.style, studentHeading.style);
+          expect(pageHeadingRect.topLeft, studentHeadingRect.topLeft);
+          expect(pageHeadingRect.height, studentHeadingRect.height);
+        }
+
         await destination(tester, 'Community');
+        expectAlignedHeading('Community');
         expect(find.text('Anyone up for a match?'), findsOneWidget);
         expect(find.text('For you'), findsNothing);
         expect(find.text('Latest'), findsNothing);
@@ -259,6 +273,7 @@ void main() {
         expect(find.text('Anyone up for a match?'), findsOneWidget);
         expect(find.text('Where is the art studio?'), findsNothing);
         await destination(tester, 'Resources');
+        expectAlignedHeading('Resources');
         expect(find.text('Faculty & classrooms'), findsNothing);
         await destination(tester, 'Community');
         await tapVisible(tester, find.text('First week'));

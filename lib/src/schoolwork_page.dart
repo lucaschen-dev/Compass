@@ -101,23 +101,11 @@ class _AcademicsPageState extends State<AcademicsPage> {
     final today = academicDay(DateTime.now());
     final now = DateTime.now();
     final tomorrow = academicDay(DateTime(now.year, now.month, now.day + 1));
-    return ContentColumn(
-      maxWidth: 820,
-      padding: EdgeInsets.fromLTRB(
-        24,
-        26,
-        24,
-        86 + MediaQuery.paddingOf(context).bottom,
-      ),
+    return CampusPageColumn(
+      title: 'Student',
+      contentWidth: 772,
+      bottomPadding: 86,
       children: [
-        Text(
-          'My school day',
-          style: theme.textTheme.headlineLarge?.copyWith(
-            fontWeight: FontWeight.w600,
-            letterSpacing: -.8,
-          ),
-        ),
-        const SizedBox(height: 20),
         FutureBuilder<List<_ScheduledAssignment>>(
           future: _schedule,
           builder: (context, snapshot) {

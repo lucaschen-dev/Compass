@@ -489,6 +489,7 @@ class _PreviewShellState extends State<PreviewShell>
               bottom: wide,
               child: wide
                   ? Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         _DesktopNavigation(
                           selected: _selected,

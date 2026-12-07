@@ -208,6 +208,75 @@ class ContentColumn extends StatelessWidget {
   );
 }
 
+class CampusPageColumn extends StatelessWidget {
+  const CampusPageColumn({
+    super.key,
+    required this.title,
+    required this.children,
+    this.actions = const [],
+    this.contentWidth = double.infinity,
+    this.bottomPadding = 84,
+  });
+
+  final String title;
+  final List<Widget> children;
+  final List<Widget> actions;
+  final double contentWidth;
+  final double bottomPadding;
+
+  @override
+  Widget build(BuildContext context) {
+    final titleStyle = Theme.of(context).textTheme.headlineLarge?.copyWith(
+      fontWeight: FontWeight.w600,
+      fontVariations: const [FontVariation('wght', 600)],
+    );
+    return ContentColumn(
+      maxWidth: 1120,
+      padding: EdgeInsets.fromLTRB(
+        24,
+        16,
+        24,
+        bottomPadding + MediaQuery.paddingOf(context).bottom,
+      ),
+      children: [
+        Align(
+          alignment: AlignmentDirectional.topStart,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: contentWidth),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Semantics(
+                          header: true,
+                          child: Text(
+                            title,
+                            key: const ValueKey('campus-page-title'),
+                            style: titleStyle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                      ...actions,
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                ...children,
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 const compassActionIconSize = 20.0;
 
 class CompassGlass extends StatelessWidget {

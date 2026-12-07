@@ -15,7 +15,7 @@ A web demo of about 10 minutes. Labels and limits were checked against the sourc
 | Older notes say | The app now has |
 | --- | --- |
 | Home, Guide and Courses tabs | **Academics**, **Community**, **Resources**, plus **Profile**. Chat is the round school-logo button at the lower right. |
-| Opens on Home | Opens on **Academics**, headed **My school day** |
+| Opens on Home | Opens on **Academics**, headed **Student** |
 | **Register** on the welcome page | **Find Your School**, then **Register** at the bottom of the list |
 | Typing the school's email domain | The domain comes from the school contact's email |
 | Latest / For you and six fixed categories | **Important** and **Regular posts**. School administrators create the categories. |
@@ -116,7 +116,7 @@ Read the quotes. **Do** points to the matching step in Part 2.
 
 **Do:** point, don't click ([step 5](#5-academics)).
 
-> "I land on My school day, which is built for assignments, attendance and classes. Buckley's classes aren't loaded, so it's empty today. Connecting real class data is a next step."
+> "I land on the Student page, which is built for assignments, attendance and classes. Buckley's classes aren't loaded, so it's empty today. Connecting real class data is a next step."
 
 ### Community (90 seconds)
 
@@ -269,7 +269,7 @@ If this address registered the school but never joined, **Your real name** appea
 
 ### 5. Academics
 
-1. You land on **My school day**, showing **Assignments**, **Attendance** and **Classes**.
+1. You land on **Student**, showing **Assignments**, **Attendance** and **Classes**.
 2. With no classes loaded, it reads "0 due today · 0 due tomorrow" and "Your classes will appear here."
 3. Point at the three rows and move on.
 
