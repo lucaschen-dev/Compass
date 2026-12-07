@@ -735,14 +735,13 @@ class _CompassAppState extends State<CompassApp> {
   void _noteSync() => _remote?.schedulePush();
 
   Future<void> _chooseSchool(BuildContext context) async {
-    if (_choosingSchool) return;
+    if (_choosingSchool || _account != null) return;
     _choosingSchool = true;
     final navigator = Navigator.of(context);
     late final MaterialPageRoute<void> pickerRoute;
     pickerRoute = MaterialPageRoute(
       builder: (pickerContext) => _SchoolPicker(
         loadSchools: _loadSchools,
-        currentSchool: _school,
         production: !_demoActive,
         onRegister: _firebaseEnabled
             ? () => _registerSchool(pickerContext)
@@ -763,13 +762,7 @@ class _CompassAppState extends State<CompassApp> {
     Route<void> picker,
     DemoSchool school,
   ) async {
-    if (_school?.id == school.id && _account != null) {
-      navigator.pop();
-      return;
-    }
-    final switchingRemoteAccount = _firebaseEnabled && _account != null;
-    if (switchingRemoteAccount) await _logout();
-    if (!mounted || !picker.isCurrent) return;
+    if (!mounted || !picker.isCurrent || _account != null) return;
     _initializeSchool(school);
     final accounts = _accountsBySchool[school.id]!;
     final existing = accounts.find(
@@ -801,13 +794,6 @@ class _CompassAppState extends State<CompassApp> {
         ),
       ),
     );
-    if (switchingRemoteAccount &&
-        mounted &&
-        _account == null &&
-        navigator.mounted &&
-        picker.isCurrent) {
-      navigator.popUntil((route) => route.isFirst);
-    }
   }
 
   Future<List<DemoSchool>> _loadSchools() async {
@@ -954,25 +940,6 @@ class _CompassAppState extends State<CompassApp> {
     }
   }
 
-  Future<void> _savePreferences(
-    DemoSchool school,
-    StudentPreferences next,
-  ) async {
-    final key = studentPreferencesKey(school);
-    if (!_pendingWrites.add(key)) {
-      throw StateError('Preferences are already being saved.');
-    }
-    try {
-      // One JSON value keeps a school's interests and meetup time together.
-      // https://pub.dev/packages/shared_preferences#sharedpreferencesasync
-      await widget.preferences.setString(key, next.toStorage());
-      if (mounted) setState(() => _preferencesBySchool[school.id] = next);
-      _noteSync();
-    } finally {
-      _pendingWrites.remove(key);
-    }
-  }
-
   Future<void> _saveCalendar(
     DemoSchool school,
     LocalAccount account,
@@ -1029,7 +996,6 @@ class _CompassAppState extends State<CompassApp> {
                 child: PreviewShell(
                   key: ValueKey(communityStoreKey(school, account)),
                   school: school,
-                  onSwitchSchool: () => _chooseSchool(context),
                   themeMode: _themeMode,
                   onChangeTheme: _setTheme,
                   onLogout: _logout,
@@ -1050,8 +1016,6 @@ class _CompassAppState extends State<CompassApp> {
                   onToggleCultureRead: (id) => _toggleCultureRead(school, id),
                   friendIds: _friendsFor(school, account),
                   onAddFriend: (id) => _addFriend(school, account, id),
-                  preferences: _preferencesBySchool[school.id]!,
-                  onSavePreferences: (next) => _savePreferences(school, next),
                   calendar:
                       _calendarsByAccount[accountCalendarKey(school, account)],
                   onSaveCalendar: (next) =>
@@ -1072,13 +1036,11 @@ class _SchoolPicker extends StatefulWidget {
   const _SchoolPicker({
     required this.loadSchools,
     required this.production,
-    required this.currentSchool,
     required this.onSelect,
     this.onRegister,
   });
   final Future<List<DemoSchool>> Function() loadSchools;
   final bool production;
-  final DemoSchool? currentSchool;
   final Future<void> Function(DemoSchool) onSelect;
   final Future<void> Function()? onRegister;
   @override
@@ -1167,10 +1129,7 @@ class _SchoolPickerState extends State<_SchoolPicker> {
     return ContentColumn(
       maxWidth: 560,
       children: [
-        Text(
-          widget.currentSchool == null ? 'Find your school' : 'Switch school',
-          style: theme.textTheme.headlineLarge,
-        ),
+        Text('Find your school', style: theme.textTheme.headlineLarge),
         const SizedBox(height: 28),
         TextField(
           decoration: const InputDecoration(
@@ -1210,9 +1169,7 @@ class _SchoolPickerState extends State<_SchoolPicker> {
                   : shortSchoolName(results[i]),
               style: Theme.of(context).textTheme.titleLarge,
             ),
-            trailing: results[i].id == widget.currentSchool?.id
-                ? Icon(Icons.check_rounded, color: theme.colorScheme.primary)
-                : const Icon(Icons.chevron_right),
+            trailing: const Icon(Icons.chevron_right),
             onTap: _selecting ? null : () => _select(results[i]),
           ),
         ],

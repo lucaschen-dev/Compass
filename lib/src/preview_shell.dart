@@ -20,9 +20,7 @@ import 'data/school_post_review.dart';
 import 'data/schoolwork.dart';
 import 'data/school_chat_repository.dart';
 import 'demo_chat_page.dart';
-import 'for_you_page.dart' show editStudentPreferences;
 import 'live_calendar_service.dart';
-import 'recommendations.dart';
 import 'school_calendar_card.dart';
 import 'school_calendar_data.dart';
 import 'school_demo.dart';
@@ -51,15 +49,12 @@ class PreviewShell extends StatefulWidget {
   const PreviewShell({
     super.key,
     required this.school,
-    required this.onSwitchSchool,
     required this.themeMode,
     required this.onChangeTheme,
     required this.cultureReadIds,
     required this.onToggleCultureRead,
     required this.friendIds,
     required this.onAddFriend,
-    required this.preferences,
-    required this.onSavePreferences,
     required this.ucInterest,
     required this.onUcInterestChanged,
     required this.completedByRequirement,
@@ -75,13 +70,10 @@ class PreviewShell extends StatefulWidget {
     required this.initialSaved,
   });
   final DemoSchool school;
-  final VoidCallback onSwitchSchool;
   final ThemeMode themeMode;
   final Future<void> Function(ThemeMode) onChangeTheme;
   final Set<String> cultureReadIds, friendIds;
   final Future<void> Function(String) onToggleCultureRead, onAddFriend;
-  final StudentPreferences preferences;
-  final Future<void> Function(StudentPreferences) onSavePreferences;
   final bool ucInterest;
   final Future<void> Function(bool) onUcInterestChanged;
   final Map<String, int> completedByRequirement;
@@ -138,10 +130,12 @@ class _PreviewShellState extends State<PreviewShell>
       _remote?.chatPush.listen(
         onMessage: (message) {
           if (mounted && !_chatOpen) {
-            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-              content: Text(message),
-              action: SnackBarAction(label: 'Messages', onPressed: _openChat),
-            ));
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(message),
+                action: SnackBarAction(label: 'Messages', onPressed: _openChat),
+              ),
+            );
           }
         },
         onOpen: () {
@@ -267,18 +261,11 @@ class _PreviewShellState extends State<PreviewShell>
         },
         onRequestDeletion: widget.onRequestDeletion,
         schoolSignInSettings: widget.schoolSignInSettings,
-        onSwitchSchool: widget.onSwitchSchool,
         cloudBacked: CompassScope.maybeOf(context) != null,
         review: _postReview(CompassScope.maybeOf(context)),
         showDemoReview: !widget.school.isRegistered,
         chatPush: _remote?.chatPush,
         onOpenFriends: () => _openFriends(profileContext),
-        onEditInterests: () => editStudentPreferences(
-          profileContext,
-          widget.school,
-          widget.preferences,
-          widget.onSavePreferences,
-        ),
       ),
     ),
   );
@@ -474,7 +461,6 @@ class _PreviewShellState extends State<PreviewShell>
           readIds: widget.cultureReadIds,
           onToggleRead: widget.onToggleCultureRead,
           repository: remote?.resources,
-          onOpenCalendar: _openCalendar,
           onOpenGraduation: _openGraduation,
         ),
         _Destination.academics => AcademicsPage(repository: schoolwork),
@@ -498,7 +484,9 @@ class _PreviewShellState extends State<PreviewShell>
           final badgeSize = compactCampus ? 48.0 : 56.0;
           final scaffold = Scaffold(
             backgroundColor: Colors.transparent,
+            extendBody: !wide,
             body: SafeArea(
+              bottom: wide,
               child: wide
                   ? Row(
                       children: [
@@ -513,31 +501,33 @@ class _PreviewShellState extends State<PreviewShell>
                         Expanded(child: content),
                       ],
                     )
-                  : Stack(
-                      children: [
-                        Positioned.fill(child: content),
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          bottom: 0,
-                          height: 12,
-                          child: IgnorePointer(
-                            key: const ValueKey('campus-scroll-edge'),
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: [
-                                    colors.surface.withValues(alpha: 0),
-                                    colors.surface,
-                                  ],
+                  : Builder(
+                      builder: (context) => Stack(
+                        children: [
+                          Positioned.fill(child: content),
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: MediaQuery.paddingOf(context).bottom,
+                            height: 12,
+                            child: IgnorePointer(
+                              key: const ValueKey('campus-scroll-edge'),
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: [
+                                      colors.surface.withValues(alpha: 0),
+                                      colors.surface.withValues(alpha: .20),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
             ),
             bottomNavigationBar: wide
@@ -711,13 +701,9 @@ class _CampusTabs extends StatelessWidget {
     final colors = theme.colorScheme;
     return Material(
       key: const ValueKey('campus-bottom-navigation'),
-      color: colors.surfaceContainerLow,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          border: Border(
-            top: BorderSide(color: colors.outlineVariant, width: .5),
-          ),
-        ),
+      color: Colors.transparent,
+      child: CompassGlass(
+        radius: const BorderRadius.vertical(top: Radius.circular(18)),
         child: SafeArea(
           top: false,
           child: Padding(
@@ -754,7 +740,7 @@ class _CampusTabs extends StatelessWidget {
                                     color: selected == destination
                                         ? colors.primary
                                         : colors.onSurfaceVariant,
-                                    size: 21,
+                                    size: compassActionIconSize,
                                   ),
                                 ),
                               ),
@@ -933,7 +919,7 @@ class _DesktopNavigation extends StatelessWidget {
                               children: [
                                 Icon(
                                   destination.icon,
-                                  size: 19,
+                                  size: compassActionIconSize,
                                   color: destination == selected
                                       ? colors.primary
                                       : colors.onSurfaceVariant,

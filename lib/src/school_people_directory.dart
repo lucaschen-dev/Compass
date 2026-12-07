@@ -116,6 +116,61 @@ class _ContactPageState extends State<ContactPage> {
   String _query = '';
   String? _opening;
   bool _saving = false;
+  static const _unlistedSubject = 'Subject not listed';
+  static const _unlistedGrade = 'Grade not listed';
+
+  Iterable<String> _headings(SchoolDirectoryMember person) {
+    if (person.isFaculty) {
+      return person.subjects.isEmpty
+          ? const [_unlistedSubject]
+          : person.subjects;
+    }
+    final grade = person.grade;
+    return [
+      grade != null && grade >= 9 && grade <= 12
+          ? 'Grade $grade'
+          : _unlistedGrade,
+    ];
+  }
+
+  Map<String, List<SchoolDirectoryMember>> _sections(
+    List<SchoolDirectoryMember> directory,
+  ) {
+    final sections = <String, List<SchoolDirectoryMember>>{};
+    for (final person in directory) {
+      if (person.uid == widget.self ||
+          person.isFaculty != (_group == _ContactGroup.faculty) ||
+          widget.isBlocked?.call(person.uid) == true) {
+        continue;
+      }
+      for (final heading in _headings(person)) {
+        if ('${person.name} $heading'.toLowerCase().contains(_query)) {
+          sections.putIfAbsent(heading, () => []).add(person);
+        }
+      }
+    }
+    for (final people in sections.values) {
+      people.sort(
+        (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+      );
+    }
+    if (_group == _ContactGroup.student) {
+      return {
+        for (final key in [
+          for (var grade = 9; grade <= 12; grade++) 'Grade $grade',
+          _unlistedGrade,
+        ])
+          key: ?sections[key],
+      };
+    }
+    final subjects =
+        sections.keys.where((key) => key != _unlistedSubject).toList()
+          ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return {
+      for (final subject in subjects) subject: sections[subject]!,
+      _unlistedSubject: ?sections[_unlistedSubject],
+    };
+  }
 
   Future<void> _open(SchoolDirectoryMember person) async {
     if (_opening != null) return;
@@ -151,7 +206,10 @@ class _ContactPageState extends State<ContactPage> {
           if (widget.onBlocked case final onBlocked?)
             IconButton(
               tooltip: 'Blocked people',
-              icon: const Icon(CupertinoIcons.nosign, size: 19),
+              icon: const Icon(
+                CupertinoIcons.nosign,
+                size: compassActionIconSize,
+              ),
               onPressed: onBlocked,
             ),
         ],
@@ -203,20 +261,14 @@ class _ContactPageState extends State<ContactPage> {
                 return const Center(child: CircularProgressIndicator());
               }
               final directory = snapshot.requireData;
-              final visible = directory.where(
-                (person) =>
-                    person.uid != widget.self &&
-                    person.isFaculty == (_group == _ContactGroup.faculty) &&
-                    widget.isBlocked?.call(person.uid) != true &&
-                    person.name.toLowerCase().contains(_query),
-              );
+              final sections = _sections(directory);
               final listed = directory.any(
                 (person) => person.uid == widget.self,
               );
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (visible.isEmpty)
+                  if (sections.isEmpty)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 20),
                       child: Text(
@@ -228,31 +280,47 @@ class _ContactPageState extends State<ContactPage> {
                         ),
                       ),
                     ),
-                  for (final person in visible)
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: StudentAvatar(name: person.name, radius: 19),
-                      title: Text(person.name),
-                      onTap: _opening == null ? () => _open(person) : null,
-                      trailing: _opening == person.uid
-                          ? const SizedBox.square(
-                              dimension: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : IconButton(
-                              tooltip: 'Message ${person.name}',
-                              icon: const Icon(CupertinoIcons.chat_bubble),
-                              onPressed: _opening == null
-                                  ? () => _open(person)
-                                  : null,
-                            ),
+                  for (final section in sections.entries) ...[
+                    Padding(
+                      padding: const EdgeInsets.only(top: 12, bottom: 4),
+                      child: Semantics(
+                        header: true,
+                        child: Text(
+                          section.key,
+                          style: theme.textTheme.titleSmall,
+                        ),
+                      ),
                     ),
+                    for (final person in section.value)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: StudentAvatar(name: person.name, radius: 19),
+                        title: Text(person.name),
+                        onTap: _opening == null ? () => _open(person) : null,
+                        trailing: _opening == person.uid
+                            ? const SizedBox.square(
+                                dimension: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : IconButton(
+                                tooltip: 'Message ${person.name}',
+                                icon: const Icon(CupertinoIcons.chat_bubble),
+                                onPressed: _opening == null
+                                    ? () => _open(person)
+                                    : null,
+                              ),
+                      ),
+                  ],
                   if (widget.onVisibility != null) ...[
                     const Divider(),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
                       title: const Text('Show me in Contact'),
-                      subtitle: const Text('Share your name with your school.'),
+                      subtitle: const Text(
+                        'Share your name and grade with your school.',
+                      ),
                       value: listed,
                       onChanged: _saving ? null : (_) => _visibility(listed),
                     ),

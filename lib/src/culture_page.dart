@@ -29,7 +29,6 @@ class SchoolResourcesPage extends StatefulWidget {
     required this.school,
     required this.readIds,
     required this.onToggleRead,
-    required this.onOpenCalendar,
     required this.onOpenGraduation,
     this.repository,
   });
@@ -37,7 +36,7 @@ class SchoolResourcesPage extends StatefulWidget {
   final DemoSchool school;
   final Set<String> readIds;
   final Future<void> Function(String) onToggleRead;
-  final VoidCallback onOpenCalendar, onOpenGraduation;
+  final VoidCallback onOpenGraduation;
   final SchoolResourcesRepository? repository;
 
   @override
@@ -120,14 +119,6 @@ class _SchoolResourcesPageState extends State<SchoolResourcesPage> {
                 onEdit: canManage ? () => _edit(link) : null,
                 onRemove: canManage ? () => _remove(link) : null,
               ),
-          if (_matches('School calendar', 'Schedules and upcoming events'))
-            _ResourceCard(
-              title: 'School calendar',
-              summary: 'Schedules and upcoming events',
-              category: ResourceCategory.campus,
-              icon: CupertinoIcons.calendar,
-              onOpen: widget.onOpenCalendar,
-            ),
           if (_matches(
             'Graduation requirements',
             'Credits and graduation progress',
@@ -151,12 +142,6 @@ class _SchoolResourcesPageState extends State<SchoolResourcesPage> {
               summary: 'Guidance by grade level',
               category: ResourceCategory.academics,
               icon: CupertinoIcons.square_stack,
-            ),
-            (
-              title: 'Faculty & classrooms',
-              summary: 'Advisers and classroom locations',
-              category: ResourceCategory.campus,
-              icon: CupertinoIcons.building_2_fill,
             ),
             (
               title: 'Campus life',
@@ -190,7 +175,12 @@ class _SchoolResourcesPageState extends State<SchoolResourcesPage> {
         ];
         return ContentColumn(
           maxWidth: 1120,
-          padding: const EdgeInsets.fromLTRB(24, 22, 24, 84),
+          padding: EdgeInsets.fromLTRB(
+            24,
+            22,
+            24,
+            84 + MediaQuery.paddingOf(context).bottom,
+          ),
           children: [
             Row(
               children: [
@@ -327,13 +317,20 @@ class _ResourceCard extends StatelessWidget {
                       color: accent.withValues(alpha: .15),
                       borderRadius: BorderRadius.circular(12),
                     ),
-                    child: Icon(icon, size: 21, color: colors.onSurface),
+                    child: Icon(
+                      icon,
+                      size: compassActionIconSize,
+                      color: colors.onSurface,
+                    ),
                   ),
                   const Spacer(),
                   if (onEdit != null)
                     PopupMenuButton<bool>(
                       tooltip: 'Manage $title',
-                      icon: const Icon(CupertinoIcons.ellipsis, size: 18),
+                      icon: const Icon(
+                        CupertinoIcons.ellipsis,
+                        size: compassActionIconSize,
+                      ),
                       onSelected: (edit) => edit ? onEdit!() : onRemove!(),
                       itemBuilder: (_) => const [
                         PopupMenuItem(value: true, child: Text('Edit')),

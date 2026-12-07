@@ -11,8 +11,13 @@ void main() {
     uid: 'jordan',
     name: 'Jordan Lee',
     isFaculty: true,
+    subjects: ['Science'],
   );
-  const classmate = SchoolDirectoryMember(uid: 'morgan', name: 'Morgan Chen');
+  const classmate = SchoolDirectoryMember(
+    uid: 'morgan',
+    name: 'Morgan Chen',
+    grade: 11,
+  );
 
   Future<void> showPeople(
     WidgetTester tester,
@@ -48,13 +53,15 @@ void main() {
       onOpenChat: (_, uid, name) => openedChat = (uid, name),
     );
     expect(find.text(classmate.name), findsOneWidget);
+    expect(find.text('Grade 11'), findsOneWidget);
     expect(find.text(teacher.name), findsNothing);
 
     await tester.tap(find.text('Faculty'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'jordan');
+    await tester.enterText(find.byType(TextField), 'science');
     await tester.pumpAndSettle();
     expect(find.text(teacher.name), findsOneWidget);
+    expect(find.text('Science'), findsOneWidget);
     expect(find.text(classmate.name), findsNothing);
     await tester.tap(find.byTooltip('Message Jordan Lee'));
     await tester.pumpAndSettle();

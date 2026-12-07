@@ -27,6 +27,8 @@ test('account deletion clears fixtures, preserves other users and confirms compl
       const schoolPath = 'schools/review-fixture';
       const myPost = `${schoolPath}/posts/my-post`;
       const otherPost = `${schoolPath}/posts/other-post`;
+      const privatePost = `${schoolPath}/posts/private-post`;
+      const customRoom = `${schoolPath}/groupChats/custom-room`;
       const chat = `${schoolPath}/friendRequests/review-pair`;
       const reservation = database.doc('schoolDomains/review.example');
       const erase = {
@@ -44,9 +46,14 @@ test('account deletion clears fixtures, preserves other users and confirms compl
         [`${schoolPath}/postSubmissions/pending-post`]: { authorId: uid, status: 'pending' },
         [`${schoolPath}/groupChats/school/messages/mine`]: { senderId: uid, text: 'A school group message' },
         [`${schoolPath}/groupChats/grade-11/messages/mine`]: { senderId: uid, text: 'A grade group message' },
+        [`${schoolPath}/groupChats/school/typing/${uid}`]: { name: 'Student' },
+        [`${customRoom}/typing/${uid}`]: { name: 'Student' },
         [`${schoolPath}/moderationReports/about`]: { targetUid: uid, reporterId: other },
         [`${schoolPath}/moderationReports/by`]: { targetUid: other, reporterId: uid },
         [myPost]: { authorId: uid },
+        [privatePost]: { authorId: 'anonymous', anonymous: true },
+        [`${schoolPath}/anonymousPostAuthors/private-post`]: { uid, name: 'Student' },
+        [`${privatePost}/replies/comment`]: { authorId: other },
         [`${myPost}/replies/comment`]: { authorId: other },
         [`${otherPost}/replies/comment`]: { authorId: uid },
         [chat]: { participants: [uid, other] },
@@ -57,6 +64,8 @@ test('account deletion clears fixtures, preserves other users and confirms compl
         [otherPost]: { authorId: other },
         [`${otherPost}/replies/other-comment`]: { authorId: other },
         [`${schoolPath}/groupChats/school/messages/other`]: { senderId: other, text: 'A classmate message' },
+        [customRoom]: { participants: [uid, other] },
+        [`${customRoom}/typing/${other}`]: { name: 'Classmate' },
       };
       const batch = database.batch();
       for (const [path, data] of Object.entries({ ...erase, ...keep })) {

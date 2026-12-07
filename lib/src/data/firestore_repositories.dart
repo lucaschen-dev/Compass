@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../community_models.dart';
 import '../campus_photo_media.dart';
 import 'repositories.dart';
+import 'school_published_posts.dart';
 import 'sync_codec.dart';
 import 'user_state.dart';
 
@@ -120,10 +121,21 @@ class FirestoreGateway {
       }, SetOptions(merge: true));
 
   Future<List<CommunityPost>> fetchPosts(String schoolId, String uid) async {
-    final snap = await _posts(schoolId).get();
+    final collection = _posts(schoolId);
+    final [named, anonymous, own, identities] = await Future.wait([
+      collection.where('anonymous', isEqualTo: false).get(),
+      collection.where('authorId', isEqualTo: anonymousPostAuthor).get(),
+      collection.where('authorId', isEqualTo: uid).get(),
+      schoolPostAuthors(collection.parent!).where('uid', isEqualTo: uid).get(),
+    ]);
+    final ownAnonymous = identities.docs.map((doc) => doc.id).toSet();
+    final documents = {
+      for (final doc in [...named.docs, ...anonymous.docs, ...own.docs])
+        doc.id: doc,
+    };
     final posts = <CommunityPost>[];
     final unnamed = <DocumentReference<Map<String, dynamic>>>[];
-    for (final doc in snap.docs) {
+    for (final doc in documents.values) {
       final data = doc.data();
       final replies = await doc.reference.collection('replies').get();
       if (data['anonymous'] != true &&
@@ -140,7 +152,11 @@ class FirestoreGateway {
       }
       posts.add(
         localPostFromRemote(
-          {...data, 'id': doc.id},
+          {
+            ...data,
+            'id': doc.id,
+            if (ownAnonymous.contains(doc.id)) 'authorId': uid,
+          },
           uid,
           replies: [
             for (final reply in replies.docs)
@@ -216,10 +232,8 @@ class FirestoreGateway {
       throw ArgumentError('Choose up to $galleryPhotoLimit photos to submit.');
     }
 
-    final name = post.anonymous
-        ? null
-        : await _verifiedAuthorName(schoolId, uid);
-    if (!post.anonymous && name == null) {
+    final name = await _verifiedAuthorName(schoolId, uid);
+    if (name == null) {
       throw StateError('Sign in again to submit photos.');
     }
     final submission = _photoSubmissions(schoolId).doc(post.id);
@@ -231,6 +245,7 @@ class FirestoreGateway {
           if ((await transaction.get(submission)).exists) return;
           transaction.set(submission, {
             ...remotePostJson(post, uid, verifiedAuthorName: name),
+            'authorName': name,
             'status': 'pending',
             'submittedAt': FieldValue.serverTimestamp(),
           });
@@ -267,34 +282,24 @@ class FirestoreGateway {
       await saveProfile(uid: uid, name: profile.name.trim());
     }
     final authorName =
-        delta.upsertReplies.isNotEmpty ||
-            delta.upsertPosts.any((post) => !post.anonymous)
+        delta.upsertReplies.isNotEmpty || delta.upsertPosts.isNotEmpty
         ? await _verifiedAuthorName(schoolId, uid)
         : null;
     for (final post in delta.upsertPosts) {
       final payload = remotePostJson(post, uid, verifiedAuthorName: authorName);
       if (containsForbiddenRemoteKeys(payload)) continue;
       final doc = _posts(schoolId).doc(post.id);
-      if (post.sharedGalleryMedia && post.photos.isEmpty) {
-        // Offline caches keep only metadata for shared photo posts.
-        // Merge metadata edits so a cached post cannot clear server media.
-        await doc.set({
-          ...payload,
-          if (post.anonymous) 'authorName': FieldValue.delete(),
-        }, SetOptions(merge: true));
-      } else {
-        await doc.set(payload);
-      }
+      final batch = firestore.batch();
+      writeSchoolPost(
+        doc,
+        {...payload, 'authorName': ?authorName},
+        batch.set,
+        merge: post.sharedGalleryMedia && post.photos.isEmpty,
+      );
+      await batch.commit();
     }
     for (final id in delta.deletePostIds) {
-      final replies = await _posts(schoolId)
-          .doc(id)
-          .collection('replies')
-          .get();
-      for (final reply in replies.docs) {
-        await reply.reference.delete();
-      }
-      await _posts(schoolId).doc(id).delete();
+      await removeSchoolPost(firestore, _posts(schoolId).doc(id));
     }
     for (final change in delta.upsertReplies) {
       final payload = remoteReplyJson(

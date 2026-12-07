@@ -127,7 +127,8 @@ void main() {
     await destination(tester, 'Community');
     expect(find.text('Anyone up for a match?'), findsOneWidget);
     await destination(tester, 'Resources');
-    expect(find.text('Faculty & classrooms'), findsOneWidget);
+    expect(find.text('Faculty & classrooms'), findsNothing);
+    expect(find.text('School calendar'), findsNothing);
     expect(find.text('Grade'), findsOneWidget);
     await tapVisible(tester, find.text('Dress code'));
     await tapVisible(tester, find.text('Mark as read').first);

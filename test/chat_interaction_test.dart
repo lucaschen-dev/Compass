@@ -24,7 +24,11 @@ void main() {
 
   tearDown(() => community.dispose());
 
-  Future<void> showChat(WidgetTester tester, Set<String> friends) async {
+  Future<void> showChat(
+    WidgetTester tester,
+    Set<String> friends, {
+    bool reducedMotion = false,
+  }) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -32,6 +36,11 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: localCompassTheme(Brightness.light),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(disableAnimations: reducedMotion),
+          child: child!,
+        ),
         home: Scaffold(
           body: DemoChatPage(
             community: community,
@@ -71,6 +80,39 @@ void main() {
       hasLength(1),
     );
   });
+
+  for (final reducedMotion in [false, true]) {
+    testWidgets(
+      'sending a message keeps the motion preference ($reducedMotion)',
+      (tester) async {
+        createCommunity();
+        final thread = community.threads.first;
+        await showChat(
+          tester,
+          thread.members.toSet(),
+          reducedMotion: reducedMotion,
+        );
+        await tester.tap(find.text(thread.name));
+        await tester.pumpAndSettle();
+
+        const message = 'See you at lunch!';
+        await tester.enterText(find.byType(TextField), message);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Send message'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        final bubble = find.text(message);
+        final startingY = tester.getCenter(bubble).dy;
+        await tester.pumpAndSettle();
+        final settledY = tester.getCenter(bubble).dy;
+        if (reducedMotion) {
+          expect(startingY, closeTo(settledY, 1));
+        } else {
+          expect(startingY, greaterThan(settledY + 15));
+        }
+      },
+    );
+  }
 
   testWidgets('right swipe quotes a message and focuses the reply composer', (
     tester,

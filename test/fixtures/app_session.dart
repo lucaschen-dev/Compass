@@ -47,7 +47,8 @@ Future<void> tapVisible(WidgetTester tester, Finder finder) async {
 Future<void> switchSchool(WidgetTester tester, String name) async {
   await tapVisible(tester, find.byTooltip('Personal center'));
   await tapVisible(tester, find.text('Settings'));
-  await tapVisible(tester, find.text('Switch school'));
+  await tapVisible(tester, find.text('Log out'));
+  await tapVisible(tester, find.text('Find Your School'));
   await tapVisible(tester, find.text(name));
 }
 

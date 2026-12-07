@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -9,6 +10,9 @@ import 'school_moderation.dart';
 const schoolChatMessageLimit = 4000;
 const schoolChatMessagePageSize = 50;
 const schoolChatPhotoLimit = 262144;
+const _typingLifetime = Duration(seconds: 6);
+
+typedef SchoolChatTyper = ({String uid, String name});
 
 class SchoolChatRoom {
   const SchoolChatRoom(this.id, this.name, {this.ownerId});
@@ -84,6 +88,8 @@ abstract interface class SchoolChatRepository {
 
   Stream<List<SchoolChatMessage>> watchMessages(String friendUid);
   Stream<SchoolChatMessage?> watchLatestMessage(String friendUid);
+  Stream<List<SchoolChatTyper>> watchTyping(String friendUid);
+  Future<void> setTyping(String friendUid, bool typing);
 
   Future<List<SchoolChatMessage>> loadOlderMessages(
     String friendUid,
@@ -155,6 +161,77 @@ class FirebaseSchoolChatRepository implements SchoolChatRepository {
       _messages(friendUid)
           .orderBy('createdAt', descending: true)
           .orderBy(FieldPath.documentId, descending: true);
+
+  CollectionReference<Map<String, dynamic>> _typing(String friendUid) =>
+      _messages(friendUid).parent!.collection('typing');
+
+  @override
+  Stream<List<SchoolChatTyper>> watchTyping(String friendUid) => Stream.multi((
+    events,
+  ) {
+    _requireAccount();
+    Timer? expiration;
+    var current = <({SchoolChatTyper person, DateTime expires})>[];
+    void publish() {
+      expiration?.cancel();
+      final now = DateTime.now();
+      current = current.where((entry) => entry.expires.isAfter(now)).toList();
+      events.add([for (final entry in current) entry.person]);
+      if (current.isNotEmpty) {
+        expiration = Timer(current.last.expires.difference(now), publish);
+      }
+    }
+
+    final subscription = _typing(friendUid)
+        .orderBy('updatedAt', descending: true)
+        .limit(12)
+        .snapshots()
+        .listen(
+          (snapshot) {
+            current = [
+              for (final doc in snapshot.docs)
+                if (doc.data()
+                    case {
+                      'name': final String name,
+                      'updatedAt': final Timestamp time,
+                    }
+                    when doc.id != uid)
+                  (
+                    person: (uid: doc.id, name: name),
+                    expires: time.toDate().add(_typingLifetime),
+                  ),
+            ];
+            publish();
+          },
+          onError: (Object _) {
+            current = [];
+            publish();
+          },
+          onDone: () {
+            expiration?.cancel();
+            events.close();
+          },
+        );
+    events.onCancel = () async {
+      expiration?.cancel();
+      await subscription.cancel();
+    };
+  });
+
+  @override
+  Future<void> setTyping(String friendUid, bool typing) async {
+    _requireAccount();
+    final doc = _typing(friendUid).doc(uid);
+    if (!typing) {
+      await doc.delete();
+      return;
+    }
+    final profile = await firestore.collection('users').doc(uid).get();
+    final name = profile.data()?['name'];
+    if (name is! String || profile.data()?['schoolId'] != schoolId) return;
+    _requireAccount();
+    await doc.set({'name': name, 'updatedAt': FieldValue.serverTimestamp()});
+  }
 
   List<SchoolChatMessage> _readPage(
     QuerySnapshot<Map<String, dynamic>> snapshot,

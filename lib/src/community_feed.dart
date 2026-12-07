@@ -102,7 +102,12 @@ class _CommunityFeedState extends State<CommunityFeed> {
     final regular = posts.where((post) => !post.important);
     final showExtras = category == null && _query.isEmpty;
     return ContentColumn(
-      padding: EdgeInsets.fromLTRB(20, 17, 20, widget.bottomPadding ?? 84),
+      padding: EdgeInsets.fromLTRB(
+        20,
+        17,
+        20,
+        (widget.bottomPadding ?? 84) + MediaQuery.paddingOf(context).bottom,
+      ),
       children: [
         Row(
           children: [
@@ -326,7 +331,7 @@ class PostTile extends StatelessWidget {
                 SchoolContentActions(
                   moderation: c.moderation!,
                   target: SchoolReportTarget.post(post.id),
-                  authorId: post.authorId,
+                  authorId: post.anonymous ? null : post.authorId,
                   authorName: post.anonymous ? 'Anonymous student' : name,
                 ),
               if (post.authorId == 'me')
@@ -466,7 +471,9 @@ class PostTile extends StatelessWidget {
                 selected: c.likedPosts.contains(post.id),
               ),
               _PostAction(
-                tooltip: c.savedPosts.contains(post.id) ? '取消收藏' : '收藏',
+                tooltip: c.savedPosts.contains(post.id)
+                    ? 'Remove bookmark'
+                    : 'Bookmark',
                 onPressed: () => appSave(context, () => c.toggleSaved(post.id)),
                 icon: c.savedPosts.contains(post.id)
                     ? CupertinoIcons.bookmark_fill

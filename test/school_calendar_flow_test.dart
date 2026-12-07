@@ -50,8 +50,8 @@ void main() {
       );
       await boot(tester);
       Future<void> openCalendar() async {
-        await destination(tester, 'Resources');
-        await tapVisible(tester, find.text('School calendar'));
+        await destination(tester, 'Community');
+        await tapVisible(tester, find.text('Calendar'));
       }
 
       expect(find.text('Environmental Science'), findsOneWidget);

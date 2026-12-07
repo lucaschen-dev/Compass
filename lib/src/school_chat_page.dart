@@ -9,6 +9,7 @@ import 'app_ui.dart';
 import 'chat_attachments.dart';
 import 'chat_components.dart';
 import 'chat_reply_gesture.dart';
+import 'chat_typing.dart';
 import 'data/friend_repository.dart';
 import 'data/school_chat_repository.dart';
 import 'data/school_chat_groups.dart';
@@ -455,6 +456,11 @@ class _SchoolConversationPageState extends State<_SchoolConversationPage> {
   final _focus = FocusNode();
   final _scroll = ScrollController();
   final _history = <String, SchoolChatMessage>{};
+  late final _typers = widget.chat.watchTyping(widget.peerId);
+  late final _typing = ChatTypingPublisher(
+    (typing) => widget.chat.setTyping(widget.peerId, typing),
+  );
+  late final AppLifecycleListener _typingLifecycle;
   late Stream<List<SchoolChatMessage>> _messages;
   ({String id, String text, String? replyTo, String? photo})? _lastAttempt;
   ({TextEditingValue draft, SchoolChatMessage? reply, String? photo})?
@@ -462,6 +468,7 @@ class _SchoolConversationPageState extends State<_SchoolConversationPage> {
   SchoolChatMessage? _reply, _editing;
   String? _photo, _enteringId;
   bool _sending = false, _pickingPhoto = false;
+  int _sentCount = 0;
   bool _loadingEarlier = false;
   bool _hasEarlier = true;
 
@@ -469,6 +476,8 @@ class _SchoolConversationPageState extends State<_SchoolConversationPage> {
   void initState() {
     super.initState();
     _listen();
+    _focus.addListener(_typingFocus);
+    _typingLifecycle = AppLifecycleListener(onPause: _typing.stop);
   }
 
   void _listen() {
@@ -484,10 +493,21 @@ class _SchoolConversationPageState extends State<_SchoolConversationPage> {
 
   @override
   void dispose() {
+    _typingLifecycle.dispose();
+    _typing.stop();
+    _focus.removeListener(_typingFocus);
     _draft.dispose();
     _focus.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  void _typingFocus() {
+    if (!_focus.hasFocus) _typing.stop();
+  }
+
+  void _draftChanged(String value) {
+    if (_editing == null && !_blocked && !_sending) _typing.change(value);
   }
 
   bool get _composing =>
@@ -541,12 +561,12 @@ class _SchoolConversationPageState extends State<_SchoolConversationPage> {
     _editing = null;
   }
 
-  Future<void> _chooseAttachment() async {
+  Future<void> _chooseAttachment(BuildContext anchor) async {
     if (_pickingPhoto) return;
     _pickingPhoto = true;
     try {
       final photo = await chooseChatPhoto(
-        context,
+        anchor,
         maxBytes: schoolChatPhotoLimit,
       );
       if (mounted && photo != null && _editing == null) {
@@ -583,6 +603,7 @@ class _SchoolConversationPageState extends State<_SchoolConversationPage> {
       return;
     }
 
+    _typing.stop();
     setState(() => _sending = true);
     try {
       final warning = await TextModeration.blockReason(text);
@@ -612,7 +633,9 @@ class _SchoolConversationPageState extends State<_SchoolConversationPage> {
               photo: photo,
             );
       _lastAttempt = attempt;
-      _enteringId = '${widget.chat.uid}:${attempt.id}';
+      if (!MediaQuery.disableAnimationsOf(context)) {
+        _enteringId = '${widget.chat.uid}:${attempt.id}';
+      }
       await widget.chat.sendMessage(
         widget.peerId,
         messageId: attempt.id,
@@ -623,6 +646,7 @@ class _SchoolConversationPageState extends State<_SchoolConversationPage> {
       if (!mounted) return;
       setState(() {
         _lastAttempt = null;
+        _sentCount++;
         if (_draft.text.trim() == text) _draft.clear();
         if (_reply?.id == replyTo) _reply = null;
         if (_photo == photo) _photo = null;
@@ -1001,7 +1025,7 @@ class _SchoolConversationPageState extends State<_SchoolConversationPage> {
         earlier == null ||
         time.difference(earlier.createdAt).inMinutes >= 35 ||
         !DateUtils.isSameDay(time, earlier.createdAt.toLocal());
-    final row = Builder(
+    return Builder(
       builder: (anchor) => SwipeReply(
         onActions: message.unsent
             ? null
@@ -1031,6 +1055,11 @@ class _SchoolConversationPageState extends State<_SchoolConversationPage> {
               context,
               own: own,
               unsent: message.unsent,
+              onSendAnimationEnd: message.id == _enteringId && !message.unsent
+                  ? () {
+                      if (_enteringId == message.id) _enteringId = null;
+                    }
+                  : null,
               child: message.unsent
                   ? Padding(
                       padding: const EdgeInsets.symmetric(vertical: 8),
@@ -1043,8 +1072,6 @@ class _SchoolConversationPageState extends State<_SchoolConversationPage> {
                     )
                   : ChatBubble(
                       own: own,
-                      joinedAbove: joinsAbove,
-                      joinedBelow: joinsBelow,
                       reactions: reactions,
                       quote: message.replyTo == null
                           ? null
@@ -1100,19 +1127,17 @@ class _SchoolConversationPageState extends State<_SchoolConversationPage> {
         ),
       ),
     );
-    return message.id == _enteringId
-        ? chatSendMotion(
-            context,
-            row,
-            onEnd: () {
-              if (_enteringId == message.id) _enteringId = null;
-            },
-          )
-        : row;
   }
 
   Widget _composer() => Column(
     children: [
+      StreamBuilder<List<SchoolChatTyper>>(
+        stream: _typers,
+        builder: (context, snapshot) => chatTypingNotice(context, [
+          for (final typer in snapshot.data ?? const <SchoolChatTyper>[])
+            if (widget.moderation?.isBlocked(typer.uid) != true) typer.name,
+        ]),
+      ),
       const Divider(),
       Padding(
         padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
@@ -1158,7 +1183,9 @@ class _SchoolConversationPageState extends State<_SchoolConversationPage> {
               editing: _editing != null,
               sending: _sending,
               hasPhoto: _photo != null,
+              sentCount: _sentCount,
               onAttach: _chooseAttachment,
+              onChanged: _draftChanged,
             ),
           ],
         ),

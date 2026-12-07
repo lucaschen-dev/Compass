@@ -52,6 +52,19 @@ class AttendanceMark {
   }
 }
 
+typedef CourseAttendanceMark = ({String? courseTitle, AttendanceMark mark});
+
+class AttendanceDay {
+  const AttendanceDay(this.date, this.marks);
+
+  final String date;
+  final List<CourseAttendanceMark> marks;
+
+  AttendanceMark get dailyMark => marks
+      .map((entry) => entry.mark)
+      .reduce((earlier, mark) => mark.follows(earlier) ? mark : earlier);
+}
+
 enum SchoolworkRole {
   office('School office'),
   teacher('Teacher'),
@@ -322,9 +335,15 @@ class SchoolworkRepository {
     }
   }
 
-  Future<void> createClass(String title, String term) => _store.write({
-    _section(_store.newId()): {'title': title, 'term': term},
-  });
+  Future<void> createClass(String title, String term, {String? subject}) =>
+      _store.write({
+        _section(_store.newId()): {
+          'title': title,
+          'term': term,
+          if (subject case final label? when label.trim().isNotEmpty)
+            'subject': label.trim(),
+        },
+      });
 
   ClassMember _parseMember(_SchoolworkDocument doc) => ClassMember(
     doc.id,
@@ -356,18 +375,28 @@ class SchoolworkRepository {
           .toList()
         ..sort((a, b) => a.name.compareTo(b.name));
 
-  Future<void> enroll(String classId, ClassMember member) => _store.write({
-    _member(classId, member.uid): {
-      'name': member.name,
-      'role': member.role.name,
-      'studentUid': member.studentUid,
-    },
-    '${_access(member.uid)}/$classId': {'classId': classId},
-    'facultyAssignments/$classId:${member.uid}':
-        member.role == ClassRole.teacher
-        ? {'classId': classId, 'uid': member.uid}
-        : null,
-  });
+  Future<void> enroll(String classId, ClassMember member) async {
+    final section = member.role == ClassRole.teacher
+        ? (await _store.read(_section(classId)))?.data
+        : null;
+    final subject = section?['subject'] ?? section?['title'];
+    await _store.write({
+      _member(classId, member.uid): {
+        'name': member.name,
+        'role': member.role.name,
+        'studentUid': member.studentUid,
+      },
+      '${_access(member.uid)}/$classId': {'classId': classId},
+      'facultyAssignments/$classId:${member.uid}':
+          member.role == ClassRole.teacher
+          ? {
+              'classId': classId,
+              'uid': member.uid,
+              if (subject is String) 'subject': subject,
+            }
+          : null,
+    });
+  }
 
   Future<void> removeMember(String classId, String memberUid) => _store.write({
     _member(classId, memberUid): null,
@@ -398,14 +427,32 @@ class SchoolworkRepository {
     },
   );
 
-  Future<Map<String, AttendanceMark>> attendanceSummary() async {
-    final totals = <String, AttendanceMark>{};
-    for (final record in await _store.attendanceFor(uid)) {
-      final mark = _attendanceMark(record.data);
-      final earlier = totals[record.id];
-      if (earlier == null || mark.follows(earlier)) totals[record.id] = mark;
+  Future<List<AttendanceDay>> attendanceSummary() async {
+    final records = await _store.attendanceFor(uid);
+    final titles = Map.fromEntries(
+      await Future.wait([
+        for (final classId in records.map((record) => record.classId).toSet())
+          _readAssignedClass(classId).then(
+            (section) => MapEntry(classId, section?.data['title'] as String?),
+          ),
+      ]),
+    );
+    final days = <String, List<CourseAttendanceMark>>{};
+    for (final record in records) {
+      (days[record.day] ??= []).add((
+        courseTitle: titles[record.classId],
+        mark: _attendanceMark(record.data),
+      ));
     }
-    return totals;
+    return [
+      for (final day in days.entries)
+        AttendanceDay(
+          day.key,
+          day.value..sort(
+            (a, b) => (a.courseTitle ?? '').compareTo(b.courseTitle ?? ''),
+          ),
+        ),
+    ]..sort((a, b) => b.date.compareTo(a.date));
   }
 
   Future<void> markAttendance(
@@ -656,6 +703,12 @@ class _SchoolworkDocument {
   final Map<String, dynamic> data;
 }
 
+typedef _AttendanceDocument = ({
+  String day,
+  String classId,
+  Map<String, dynamic> data,
+});
+
 abstract interface class _SchoolworkStore {
   String newId();
   Future<_SchoolworkDocument?> read(String path);
@@ -663,7 +716,7 @@ abstract interface class _SchoolworkStore {
   Stream<List<_SchoolworkDocument>> watchCollection(String path);
   Future<List<_SchoolworkDocument>> list(String path);
   Future<void> write(Map<String, Map<String, dynamic>?> values);
-  Future<List<_SchoolworkDocument>> attendanceFor(String uid);
+  Future<List<_AttendanceDocument>> attendanceFor(String uid);
   Future<void> submitWork(
     String path,
     Map<String, dynamic> data, {
@@ -730,14 +783,26 @@ class _FirestoreSchoolwork implements _SchoolworkStore {
   }
 
   @override
-  Future<List<_SchoolworkDocument>> attendanceFor(String uid) async {
+  Future<List<_AttendanceDocument>> attendanceFor(String uid) async {
     final result = await firestore
         .collectionGroup('records')
         .where('attendanceScope', isEqualTo: '$schoolId:$uid')
         .get();
     return [
       for (final doc in result.docs)
-        _SchoolworkDocument(doc.reference.parent.parent!.id, doc.data()),
+        if (doc.reference.path.split('/')
+            case [
+              'schools',
+              final school,
+              'classSections',
+              final classId,
+              'attendance',
+              final day,
+              'records',
+              final student,
+            ]
+            when school == schoolId && student == uid)
+          (day: day, classId: classId, data: doc.data()),
     ];
   }
 
@@ -1017,19 +1082,23 @@ class _DemoSchoolwork implements _SchoolworkStore {
       _save(values);
 
   @override
-  Future<List<_SchoolworkDocument>> attendanceFor(String uid) async => [
+  Future<List<_AttendanceDocument>> attendanceFor(String uid) async => [
     for (final entry in (await _values).entries)
       if (entry.key.split('/')
           case [
             'classSections',
-            _,
+            final classId,
             'attendance',
             final day,
             'records',
             final student,
           ]
           when student == uid)
-        _SchoolworkDocument(day, Map<String, dynamic>.from(entry.value as Map)),
+        (
+          day: day,
+          classId: classId,
+          data: Map<String, dynamic>.from(entry.value as Map),
+        ),
   ];
 
   @override

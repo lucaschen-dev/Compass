@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'app_ui.dart' show compassActionIconSize;
+
 ThemeData localCompassTheme(Brightness brightness) {
   final dark = brightness == Brightness.dark;
   final background = dark ? const Color(0xff101012) : Colors.white;
@@ -35,6 +37,22 @@ ThemeData localCompassTheme(Brightness brightness) {
   );
   return base.copyWith(
     splashFactory: NoSplash.splashFactory,
+    // Keep the controls' accessibility descriptions without a visible popup.
+    tooltipTheme: const TooltipThemeData(
+      constraints: BoxConstraints.tightFor(width: 0, height: 0),
+      padding: EdgeInsets.zero,
+      margin: EdgeInsets.zero,
+      decoration: BoxDecoration(),
+      textStyle: TextStyle(color: Colors.transparent),
+      enableFeedback: false,
+      triggerMode: TooltipTriggerMode.manual,
+    ),
+    iconTheme: base.iconTheme.copyWith(size: compassActionIconSize),
+    iconButtonTheme: const IconButtonThemeData(
+      style: ButtonStyle(
+        iconSize: WidgetStatePropertyAll(compassActionIconSize),
+      ),
+    ),
     textTheme: base.textTheme
         .apply(fontFamily: 'Inter')
         .copyWith(

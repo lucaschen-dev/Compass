@@ -8,11 +8,15 @@ class SchoolDirectoryMember {
     required this.uid,
     required this.name,
     this.isFaculty = false,
+    this.grade,
+    this.subjects = const [],
   });
 
   final String uid;
   final String name;
   final bool isFaculty;
+  final int? grade;
+  final List<String> subjects;
 }
 
 class SchoolFriendRequest {
@@ -128,7 +132,7 @@ class FirebaseFriendRepository implements FriendRepository {
     return [uid, otherUid]..sort();
   }
 
-  Future<String> _profileName(Transaction transaction) async {
+  Future<Map<String, dynamic>> _readProfile(Transaction transaction) async {
     final data = (await transaction.get(_profile)).data();
     final name = data?['name'];
     if (data?['schoolId'] != schoolId || name is! String) {
@@ -136,15 +140,24 @@ class FirebaseFriendRepository implements FriendRepository {
         'Complete your profile before opening school contacts.',
       );
     }
-    return name;
+    return data!;
   }
+
+  Future<String> _profileName(Transaction transaction) async =>
+      (await _readProfile(transaction))['name'] as String;
+
+  Map<String, dynamic> _publicProfile(Map<String, dynamic> profile) => {
+    'name': profile['name'],
+    if (profile['grade'] case final int grade when grade >= 9 && grade <= 12)
+      'grade': grade,
+  };
 
   @override
   Stream<List<SchoolDirectoryMember>> watchDirectory() {
     _requireAccount();
     return Stream.multi((events) {
       QuerySnapshot<Map<String, dynamic>>? directory;
-      Set<String>? faculty;
+      Map<String, Set<String>>? faculty;
       void publish() {
         if (directory == null || faculty == null) return;
         events.add([
@@ -152,7 +165,9 @@ class FirebaseFriendRepository implements FriendRepository {
             SchoolDirectoryMember(
               uid: doc.id,
               name: doc.data()['name'] as String,
-              isFaculty: faculty!.contains(doc.id),
+              isFaculty: faculty!.containsKey(doc.id),
+              grade: doc.data()['grade'] as int?,
+              subjects: faculty![doc.id]?.toList() ?? const [],
             ),
         ]);
       }
@@ -163,9 +178,18 @@ class FirebaseFriendRepository implements FriendRepository {
       }, onError: events.addError);
       final roles = _school.collection('facultyAssignments').snapshots().listen(
         (snapshot) {
-          faculty = {
-            for (final doc in snapshot.docs) doc.data()['uid'] as String,
-          };
+          faculty = <String, Set<String>>{};
+          for (final doc in snapshot.docs) {
+            final data = doc.data();
+            final subjects = faculty!.putIfAbsent(
+              data['uid'] as String,
+              () => {},
+            );
+            if (data['subject'] case final String subject
+                when subject.trim().isNotEmpty) {
+              subjects.add(subject.trim());
+            }
+          }
           publish();
         },
         onError: events.addError,
@@ -195,8 +219,22 @@ class FirebaseFriendRepository implements FriendRepository {
     _requireAccount();
     return firestore.runTransaction((transaction) async {
       _requireAccount();
-      final name = await _profileName(transaction);
-      transaction.set(_directory.doc(uid), {'name': name});
+      final profile = await _readProfile(transaction);
+      transaction.set(_directory.doc(uid), _publicProfile(profile));
+    });
+  }
+
+  Future<void> refreshProfileListing() {
+    _requireAccount();
+    return firestore.runTransaction((transaction) async {
+      final listing = _directory.doc(uid);
+      final existing = (await transaction.get(listing)).data();
+      if (existing == null) return;
+      final profile = _publicProfile(await _readProfile(transaction));
+      if (existing['grade'] != profile['grade'] ||
+          existing['name'] != profile['name']) {
+        transaction.set(listing, profile);
+      }
     });
   }
 

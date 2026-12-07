@@ -17,11 +17,13 @@ Future<void> openDemoContactDirectory(
         uid: 'alderline-taylor-morgan',
         name: 'Taylor Morgan',
         isFaculty: true,
+        subjects: ['Science'],
       ),
       SchoolDirectoryMember(
         uid: 'alderline-morgan-lee',
         name: 'Morgan Lee',
         isFaculty: true,
+        subjects: ['Art and Design'],
       ),
     ],
     _ => const [
@@ -29,18 +31,20 @@ Future<void> openDemoContactDirectory(
         uid: 'cedarbrook-jamie-patel',
         name: 'Jamie Patel',
         isFaculty: true,
+        subjects: ['Mathematics'],
       ),
       SchoolDirectoryMember(
         uid: 'cedarbrook-drew-park',
         name: 'Drew Park',
         isFaculty: true,
+        subjects: ['English'],
       ),
     ],
   };
   final contacts = [
     ...faculty,
     for (final peer in school.classmates)
-      SchoolDirectoryMember(uid: peer.id, name: peer.name),
+      SchoolDirectoryMember(uid: peer.id, name: peer.name, grade: peer.grade),
   ]..sort((a, b) => a.name.compareTo(b.name));
   final directory = Stream.value(contacts);
   return Navigator.of(context).push<void>(

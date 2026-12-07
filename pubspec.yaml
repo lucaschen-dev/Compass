@@ -1,7 +1,7 @@
 name: compass_flutter
 description: "A local school community app with fictional school data."
 publish_to: 'none'
-version: 1.0.0+19
+version: 1.0.0+22
 
 environment:
   sdk: ^3.13.5

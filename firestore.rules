@@ -594,11 +594,14 @@ service cloud.firestore {
       allow get: if classParticipant(schoolId, classId);
       allow list: if isSchoolAdministrator(schoolId);
       allow create, update: if isSchoolAdministrator(schoolId)
-        && request.resource.data.keys().hasOnly(['title', 'term', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['title', 'term', 'subject', 'updatedAt'])
         && academicString(request.resource.data.title, 90)
         && request.resource.data.title.trim().size() > 0
         && academicString(request.resource.data.term, 60)
         && request.resource.data.term.trim().size() > 0
+        && (!('subject' in request.resource.data)
+          || (academicString(request.resource.data.subject, 90)
+            && request.resource.data.subject.trim().size() > 0))
         && request.resource.data.updatedAt == request.time;
 
       match /members/{uid} {
@@ -886,6 +889,70 @@ service cloud.firestore {
         return /databases/$(database)/documents/schools/$(schoolId)/photoSubmissions/$(postId);
       }
 
+      function anonymousPostAuthorPath(postId) {
+        return /databases/$(database)/documents/schools/$(schoolId)/anonymousPostAuthors/$(postId);
+      }
+
+      function postOwner(postId, post) {
+        return post.authorId == 'anonymous'
+          ? get(anonymousPostAuthorPath(postId)).data.uid : post.authorId;
+      }
+
+      function publicPostAuthorOk(postId, post, owner) {
+        return post.get('anonymous', false)
+          ? post.authorId == 'anonymous' && !('authorName' in post)
+            && getAfter(anonymousPostAuthorPath(postId)).data.uid == owner
+          : post.authorId == owner;
+      }
+
+      function matchesReviewedSource(postId, post, source, extra) {
+        return publicPostAuthorOk(postId, post, source.authorId)
+          && !post.keys().hasAny(extra)
+          && post.diff(source).affectedKeys().hasOnly(
+            extra.concat(source.get('anonymous', false)
+              ? ['authorId', 'authorName'] : []));
+      }
+
+      function anonymousIdentityMatchesApproval(postId, owner) {
+        let post = getAfter(publicPostPath(postId)).data;
+        let queue = post.category == 'gallery' ? photoSubmissionPath(postId)
+          : textSubmissionPath(postId);
+        return get(queue).data.status == 'pending'
+          && get(queue).data.authorId == owner
+          && getAfter(queue).data.status == 'approved';
+      }
+
+      match /anonymousPostAuthors/{postId} {
+        function identityOk(data) {
+          let published = getAfter(publicPostPath(postId)).data;
+          return data.keys().hasOnly(['uid', 'name'])
+            && moderationUidOk(data.uid)
+            && published.anonymous == true && published.authorId == 'anonymous'
+            && schoolProfile(data.uid).schoolId == schoolId
+            && (!('name' in data) || data.name == schoolProfile(data.uid).name);
+        }
+        allow get: if isSchoolAdministrator(schoolId)
+          || (belongsToSchool(schoolId) && activeAccount(request.auth.uid)
+            && (resource == null || resource.data.uid == request.auth.uid));
+        allow list: if isSchoolAdministrator(schoolId)
+          || (belongsToSchool(schoolId) && activeAccount(request.auth.uid)
+            && resource.data.uid == request.auth.uid);
+        allow create: if identityOk(request.resource.data) && (
+          (belongsToSchool(schoolId) && request.resource.data.uid == request.auth.uid
+            && activeAccount(request.auth.uid)
+            && (!exists(publicPostPath(postId))
+              || postOwner(postId, get(publicPostPath(postId)).data) == request.auth.uid))
+          || (isSchoolAdministrator(schoolId)
+            && !exists(publicPostPath(postId))
+            && anonymousIdentityMatchesApproval(postId, request.resource.data.uid)));
+        allow update: if belongsToSchool(schoolId) && activeAccount(request.auth.uid)
+          && resource.data.uid == request.auth.uid && request.resource.data.uid == request.auth.uid
+          && identityOk(request.resource.data);
+        allow delete: if !existsAfter(publicPostPath(postId))
+          && (isSchoolAdministrator(schoolId)
+            || (belongsToSchool(schoolId) && resource.data.uid == request.auth.uid));
+      }
+
       function reviewDecisionOk(fields) {
         return resource.data.status == 'pending'
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields)
@@ -894,24 +961,20 @@ service cloud.firestore {
           && request.resource.data.reviewedBy == request.auth.uid;
       }
 
-      function samePhotoPost(post, submission) {
-        return post.diff(submission).affectedKeys().hasOnly(['status', 'submittedAt'])
-          && !post.keys().hasAny(['status', 'submittedAt']);
-      }
-
       function reviewedPostMatches(postId, post) {
         let textQueue = textSubmissionPath(postId);
         let photoQueue = photoSubmissionPath(postId);
-        return activeAccount(post.authorId)
-          && schoolProfile(post.authorId).schoolId == schoolId
+        let source = post.category == 'gallery' ? get(photoQueue).data : get(textQueue).data.post;
+        return activeAccount(source.authorId)
+          && schoolProfile(source.authorId).schoolId == schoolId
           && postTextOk(post.title, 140) && postTextOk(post.body, 5000)
           && (
             (post.category != 'gallery' && get(textQueue).data.status == 'pending'
               && getAfter(textQueue).data.status == 'approved'
-              && getAfter(textQueue).data.post == post)
+              && matchesReviewedSource(postId, post, source, []))
             || (post.category == 'gallery' && get(photoQueue).data.status == 'pending'
               && getAfter(photoQueue).data.status == 'approved'
-              && samePhotoPost(post, get(photoQueue).data))
+              && matchesReviewedSource(postId, post, source, ['status', 'submittedAt']))
           );
       }
 
@@ -931,7 +994,7 @@ service cloud.firestore {
             && post.at is string && post.at.size() <= 35
             && post.at.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3,6}Z?$')
             && post.subtag is string && post.subtag.size() <= 80
-            && post.anonymous is bool && postAuthorNameOk(post)
+            && post.anonymous is bool && authorNameOk(post)
             && (post.anonymous || 'authorName' in post)
             && post.priority in ['Normal', 'Important', 'Urgent']
             && (post.askedPerson == null || moderationUidOk(post.askedPerson))
@@ -954,7 +1017,10 @@ service cloud.firestore {
           && reviewDecisionOk(['status', 'reviewedAt', 'reviewedBy'])
           && (request.resource.data.status == 'rejected'
             || (!exists(publicPostPath(postId))
-              && getAfter(publicPostPath(postId)).data == resource.data.post));
+              && matchesReviewedSource(postId, getAfter(publicPostPath(postId)).data, resource.data.post, [])));
+        allow delete: if isSchoolAdministrator(schoolId)
+          || (belongsToSchool(schoolId) && resource.data.authorId == request.auth.uid
+            && resource.data.status == 'pending');
       }
 
       function noNewPostPhotos(data) {
@@ -990,7 +1056,7 @@ service cloud.firestore {
             && data.at is string && data.at.size() <= 35
             && data.anonymous is bool
             && (data.anonymous || 'authorName' in data)
-            && postAuthorNameOk(data)
+            && authorNameOk(data)
             && data.priority == 'Normal'
             && data.askedPerson == null
             && data.likes == 0
@@ -1016,15 +1082,26 @@ service cloud.firestore {
           && !('photos' in request.resource.data)
           && (request.resource.data.status == 'rejected'
             || (!exists(publicPostPath(postId))
-              && samePhotoPost(getAfter(publicPostPath(postId)).data, resource.data)));
-        allow delete: if false;
+              && matchesReviewedSource(postId, getAfter(publicPostPath(postId)).data, resource.data, ['status', 'submittedAt'])));
+        allow delete: if isSchoolAdministrator(schoolId)
+          || (belongsToSchool(schoolId) && resource.data.authorId == request.auth.uid
+            && resource.data.status == 'pending');
       }
 
       match /posts/{postId} {
-        allow read: if belongsToSchool(schoolId);
+        function publicPostOrOwner(post) {
+          return post.authorId == 'anonymous' || post.authorId == request.auth.uid
+            || post.anonymous == false;
+        }
+        allow get: if isSchoolAdministrator(schoolId)
+          || (belongsToSchool(schoolId) && (resource == null
+            || resource.data.get('anonymous', false) == false
+            || publicPostOrOwner(resource.data)));
+        allow list: if isSchoolAdministrator(schoolId)
+          || (belongsToSchool(schoolId) && publicPostOrOwner(resource.data));
         allow create: if (belongsToSchool(schoolId) && !requiresPostReview()
           && !exists(textSubmissionPath(postId)) && !exists(photoSubmissionPath(postId))
-          && request.resource.data.authorId == request.auth.uid
+          && publicPostAuthorOk(postId, request.resource.data, request.auth.uid)
           && noSecrets(request.resource.data)
           && activeAccount(request.auth.uid)
           && postTextOk(request.resource.data.title, 140)
@@ -1034,8 +1111,8 @@ service cloud.firestore {
           && postAuthorNameOk(request.resource.data))
           || (isSchoolAdministrator(schoolId) && reviewedPostMatches(postId, request.resource.data));
         allow update: if belongsToSchool(schoolId)
-          && resource.data.authorId == request.auth.uid
-          && request.resource.data.authorId == request.auth.uid
+          && postOwner(postId, resource.data) == request.auth.uid
+          && publicPostAuthorOk(postId, request.resource.data, request.auth.uid)
           && noSecrets(request.resource.data)
           && activeAccount(request.auth.uid)
           && (!requiresPostReview()
@@ -1050,15 +1127,18 @@ service cloud.firestore {
           && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['categoryId'])
             || schoolPostCategoryOk(request.resource.data))
           && postAuthorNameOk(request.resource.data);
-        allow delete: if belongsToSchool(schoolId)
-          && resource.data.authorId == request.auth.uid;
+        allow delete: if isSchoolAdministrator(schoolId)
+          || (belongsToSchool(schoolId) && postOwner(postId, resource.data) == request.auth.uid);
 
         match /replies/{replyId} {
           function parentPost() {
             return /databases/$(database)/documents/schools/$(schoolId)/posts/$(postId);
           }
 
-          allow read: if belongsToSchool(schoolId) && exists(parentPost());
+          allow read: if isSchoolAdministrator(schoolId)
+            || (belongsToSchool(schoolId) && (
+              get(parentPost()).data.get('anonymous', false) == false
+              || publicPostOrOwner(get(parentPost()).data)));
           allow create: if belongsToSchool(schoolId)
             && exists(parentPost())
             && request.resource.data.authorId == request.auth.uid
@@ -1075,9 +1155,10 @@ service cloud.firestore {
             && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['body'])
               || communityTextOk(request.resource.data.body, 2000))
             && authorNameOk(request.resource.data);
-          allow delete: if belongsToSchool(schoolId)
-            && (resource.data.authorId == request.auth.uid
-              || get(parentPost()).data.authorId == request.auth.uid);
+          allow delete: if isSchoolAdministrator(schoolId)
+            || (belongsToSchool(schoolId)
+              && (resource.data.authorId == request.auth.uid
+                || postOwner(postId, get(parentPost()).data) == request.auth.uid));
         }
       }
 
@@ -1136,6 +1217,19 @@ service cloud.firestore {
             || (roomId == 'grade-12' && userData().grade == 12)
             || (roomId.matches('^custom-[A-Za-z0-9]{20}$')
               && request.auth.uid in get(/databases/$(database)/documents/schools/$(schoolId)/groupChats/$(roomId)).data.participants));
+      }
+
+      function typingSignalOk(data) {
+        return data.keys().hasOnly(['name', 'updatedAt'])
+          && data.name == userData().name && data.updatedAt == request.time;
+      }
+
+      match /groupChats/{roomId}/typing/{uid} {
+        allow list: if groupChatMember(roomId) && request.query.limit <= 12;
+        allow get: if groupChatMember(roomId);
+        allow create, update: if groupChatMember(roomId)
+          && request.auth.uid == uid && typingSignalOk(request.resource.data);
+        allow delete: if signedIn() && request.auth.uid == uid;
       }
 
       match /groupChats/{roomId} {
@@ -1275,13 +1369,18 @@ service cloud.firestore {
       }
 
       match /facultyAssignments/{id} {
+        function matchesSubject(data) {
+          let section = getAfter(classPath(schoolId, data.classId)).data;
+          return !('subject' in data) || data.subject == section.get('subject', section.title);
+        }
         allow get, list: if belongsToSchool(schoolId) && activeAccount(request.auth.uid);
         allow create, update: if isSchoolAdministrator(schoolId)
-          && request.resource.data.keys().hasOnly(['classId', 'uid', 'updatedAt'])
+          && request.resource.data.keys().hasOnly(['classId', 'uid', 'subject', 'updatedAt'])
           && moderationUidOk(request.resource.data.classId)
           && moderationUidOk(request.resource.data.uid)
           && id == request.resource.data.classId + ':' + request.resource.data.uid
           && request.resource.data.updatedAt == request.time
+          && matchesSubject(request.resource.data)
           && getAfter(classMemberPath(
             schoolId, request.resource.data.classId, request.resource.data.uid
           )).data.role == 'teacher';
@@ -1296,13 +1395,34 @@ service cloud.firestore {
         allow create, update: if belongsToSchool(schoolId)
           && request.auth.uid == uid
           && activeAccount(uid)
-          && request.resource.data.keys().hasOnly(['name'])
+          && request.resource.data.keys().hasOnly(['name', 'grade'])
           && request.resource.data.name is string
-          && request.resource.data.name == userData().name;
+          && request.resource.data.name == userData().name
+          && (!('grade' in request.resource.data)
+            || (request.resource.data.grade in [9, 10, 11, 12]
+              && request.resource.data.grade == userData().grade));
         allow delete: if signedIn() && request.auth.uid == uid;
       }
 
       match /friendRequests/{pairId} {
+        function canSignalTyping() {
+          let conversation = get(/databases/$(database)/documents/schools/$(schoolId)/friendRequests/$(pairId)).data;
+          return belongsToSchool(schoolId)
+            && request.auth.uid in conversation.participants
+            && conversation.status == 'accepted'
+            && schoolProfile(conversation.senderId).schoolId == schoolId
+            && schoolProfile(conversation.recipientId).schoolId == schoolId
+            && canContact(schoolId, conversation.senderId, conversation.recipientId);
+        }
+
+        match /typing/{uid} {
+          allow list: if canSignalTyping() && request.query.limit <= 12;
+          allow get: if canSignalTyping();
+          allow create, update: if canSignalTyping()
+            && request.auth.uid == uid && typingSignalOk(request.resource.data);
+          allow delete: if signedIn() && request.auth.uid == uid;
+        }
+
         function matchesSortedPair(data) {
           let senderFirst = data.senderId < data.recipientId;
           let first = senderFirst ? data.senderId : data.recipientId;

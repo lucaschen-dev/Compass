@@ -7,24 +7,28 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../campus_photo_media.dart';
 import '../community_models.dart';
+import 'school_published_posts.dart';
 import 'sync_codec.dart';
 
 enum PostPublication { published, pending, rejected }
 
 class SchoolPostReviewItem {
-  const SchoolPostReviewItem(this.post, this.status);
+  const SchoolPostReviewItem(this.post, this.status, {this.authorLabel});
 
   final CommunityPost post;
   final GallerySubmissionStatus status;
+  final String? authorLabel;
 }
 
 abstract interface class SchoolPostReview {
   Stream<bool> watchRequired();
   Stream<List<SchoolPostReviewItem>> watchPending({bool photos = false});
+  Stream<List<SchoolPostReviewItem>> watchPublished();
   Stream<List<GallerySubmission>> watchOwn();
   Future<PostPublication> submit(CommunityPost post);
   Future<void> setRequired(bool required);
   Future<void> decide(SchoolPostReviewItem item, {required bool approve});
+  Future<void> deletePublished(String postId);
 }
 
 class FirebaseSchoolPostReview implements SchoolPostReview {
@@ -43,6 +47,8 @@ class FirebaseSchoolPostReview implements SchoolPostReview {
       firestore.collection('schools').doc(schoolId);
   DocumentReference<Map<String, dynamic>> get _settings =>
       _school.collection('communitySettings').doc('postReview');
+  CollectionReference<Map<String, dynamic>> get _posts =>
+      _school.collection('posts');
   CollectionReference<Map<String, dynamic>> _queue(bool photos) =>
       _school.collection(photos ? 'photoSubmissions' : 'postSubmissions');
 
@@ -86,29 +92,74 @@ class FirebaseSchoolPostReview implements SchoolPostReview {
           .map(
             (snapshot) => [
               for (final doc in snapshot.docs)
-                SchoolPostReviewItem(
-                  localPostFromRemote(
-                    photos
-                        ? doc.data()
-                        : Map<String, dynamic>.from(doc.data()['post'] as Map),
-                    uid,
-                  ),
+                _reviewItem(
+                  photos
+                      ? doc.data()
+                      : Map<String, dynamic>.from(doc.data()['post'] as Map),
                   GallerySubmissionStatus.pending,
                 ),
             ]..sort((a, b) => a.post.at.compareTo(b.post.at)),
           );
 
+  SchoolPostReviewItem _reviewItem(
+    Map<String, dynamic> data,
+    GallerySubmissionStatus status, {
+    Map<String, dynamic>? identity,
+  }) => SchoolPostReviewItem(
+    localPostFromRemote(data, uid),
+    status,
+    authorLabel:
+        (identity?['name'] ??
+                data['authorName'] ??
+                identity?['uid'] ??
+                data['authorId'])
+            as String?,
+  );
+
+  @override
+  Stream<List<SchoolPostReviewItem>> watchPublished() =>
+      _posts.snapshots().asyncMap((snapshot) async {
+        final items = await Future.wait([
+          for (final doc in snapshot.docs)
+            () async {
+              final data = {...doc.data(), 'id': doc.id};
+              final identity = data['authorId'] == anonymousPostAuthor
+                  ? (await schoolPostAuthors(_school).doc(doc.id).get()).data()
+                  : null;
+              return _reviewItem(
+                data,
+                GallerySubmissionStatus.approved,
+                identity: identity,
+              );
+            }(),
+        ]);
+        return items..sort((a, b) => b.post.at.compareTo(a.post.at));
+      });
+
+  @override
+  Future<void> deletePublished(String postId) {
+    _requireAccount();
+    return removeSchoolPost(firestore, _posts.doc(postId));
+  }
+
   @override
   Future<PostPublication> submit(CommunityPost post) async {
     _requireAccount();
-    final published = _school.collection('posts').doc(post.id);
+    final published = _posts.doc(post.id);
     final submission = _queue(false).doc(post.id);
     return firestore
         .runTransaction((transaction) async {
           _requireAccount();
           final existing = (await transaction.get(published)).data();
           if (existing != null) {
-            if (existing['authorId'] != uid) {
+            var author = existing['authorId'];
+            if (author == anonymousPostAuthor) {
+              final identity = await transaction.get(
+                schoolPostAuthors(_school).doc(post.id),
+              );
+              author = identity.data()?['uid'];
+            }
+            if (author != uid) {
               throw StateError('Create a new draft.');
             }
             return PostPublication.published;
@@ -127,9 +178,12 @@ class FirebaseSchoolPostReview implements SchoolPostReview {
           if (account?['schoolId'] != schoolId || name is! String) {
             throw StateError('Sign in again to post to your school.');
           }
-          final data = remotePostJson(post, uid, verifiedAuthorName: name);
+          final data = {
+            ...remotePostJson(post, uid, verifiedAuthorName: name),
+            'authorName': name,
+          };
           if (policy?['required'] != true) {
-            transaction.set(published, data);
+            writeSchoolPost(published, data, transaction.set);
             return PostPublication.published;
           }
           transaction.set(submission, {
@@ -176,10 +230,7 @@ class FirebaseSchoolPostReview implements SchoolPostReview {
                 )) {
               throw const FormatException('An attached photo is unreadable.');
             }
-            transaction.set(
-              _school.collection('posts').doc(item.post.id),
-              data,
-            );
+            writeSchoolPost(_posts.doc(item.post.id), data, transaction.set);
           }
           transaction.update(ref, {
             'status': approve ? 'approved' : 'rejected',
@@ -202,6 +253,9 @@ class DemoSchoolPostReview implements SchoolPostReview {
 
   Future<bool> _required() async =>
       await preferences.getBool('$key.required') ?? false;
+
+  String _author(CommunityPost post) =>
+      post.authorName ?? community.authorName(post.authorId);
 
   Future<List<SchoolPostReviewItem>> _items() async {
     final data = await preferences.getString('$key.submissions');
@@ -244,10 +298,43 @@ class DemoSchoolPostReview implements SchoolPostReview {
               item.status == GallerySubmissionStatus.pending &&
               (item.post.category == PostCategory.gallery) == photos,
         )
+        .map(
+          (item) => SchoolPostReviewItem(
+            item.post,
+            item.status,
+            authorLabel: _author(item.post),
+          ),
+        )
         .toList();
     yield await current();
     yield* _updates.stream.asyncMap((_) => current());
   }
+
+  @override
+  Stream<List<SchoolPostReviewItem>> watchPublished() => Stream.multi((events) {
+    void publish() {
+      final posts = [...community.posts]..sort((a, b) => b.at.compareTo(a.at));
+      events.add([
+        for (final post in posts)
+          SchoolPostReviewItem(
+            post,
+            GallerySubmissionStatus.approved,
+            authorLabel: _author(post),
+          ),
+      ]);
+    }
+
+    community.addListener(publish);
+    publish();
+    events.onCancel = () => community.removeListener(publish);
+  });
+
+  @override
+  Future<void> deletePublished(String postId) => community.change(() {
+    community.posts = community.posts
+        .where((post) => post.id != postId)
+        .toList();
+  });
 
   @override
   Stream<List<GallerySubmission>> watchOwn() async* {

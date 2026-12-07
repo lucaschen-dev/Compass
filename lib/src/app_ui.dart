@@ -208,6 +208,77 @@ class ContentColumn extends StatelessWidget {
   );
 }
 
+const compassActionIconSize = 20.0;
+
+class CompassGlass extends StatelessWidget {
+  const CompassGlass({
+    super.key,
+    required this.child,
+    this.radius = BorderRadius.zero,
+    this.floating = false,
+  });
+
+  final Widget child;
+  final BorderRadius radius;
+  final bool floating;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final dark = colors.brightness == Brightness.dark;
+    final highContrast = MediaQuery.highContrastOf(context);
+    final tint = colors.surfaceContainerLow;
+    final highlight = Color.alphaBlend(
+      Colors.white.withValues(alpha: dark ? .10 : .75),
+      tint,
+    );
+    final glass = ClipRRect(
+      borderRadius: radius,
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        enabled: !highContrast,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: radius,
+            color: highContrast ? tint : null,
+            gradient: highContrast
+                ? null
+                : LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      highlight.withValues(alpha: dark ? .85 : .79),
+                      tint.withValues(alpha: dark ? .76 : .66),
+                    ],
+                  ),
+            border: Border.all(
+              color: highContrast
+                  ? colors.outline
+                  : Colors.white.withValues(alpha: dark ? .17 : .72),
+              width: .7,
+            ),
+          ),
+          child: child,
+        ),
+      ),
+    );
+    if (!floating || highContrast) return glass;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: dark ? .30 : .13),
+            offset: const Offset(0, 4),
+            blurRadius: 18,
+          ),
+        ],
+      ),
+      child: glass,
+    );
+  }
+}
+
 InputDecoration compassSearchDecoration(BuildContext context, String hint) {
   final colors = Theme.of(context).colorScheme;
   final border = OutlineInputBorder(

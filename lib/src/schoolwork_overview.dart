@@ -263,7 +263,7 @@ class _AssignmentCenterState extends State<_AssignmentCenter> {
                 _AssignmentRow(
                   title: item.task.title,
                   subtitle:
-                      '${item.course.section.title} · ${_formatDueDate(context, item.task.due)}',
+                      '${item.course.section.title} · ${_formatSchoolDate(context, item.task.due)}',
                   status: record.progress.label,
                   onOpen: () async {
                     await item.course.openAssignment(context, item.task);
@@ -298,10 +298,10 @@ class _AssignmentCenterState extends State<_AssignmentCenter> {
   }
 }
 
-String _formatDueDate(BuildContext context, String due) {
-  final date = DateTime.tryParse(due);
+String _formatSchoolDate(BuildContext context, String value) {
+  final date = DateTime.tryParse(value);
   return date == null
-      ? due
+      ? value
       : MaterialLocalizations.of(context).formatShortDate(date);
 }
 

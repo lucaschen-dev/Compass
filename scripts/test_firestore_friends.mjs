@@ -735,9 +735,12 @@ test('schoolwork enforces enrollment, guardian scope and revision-specific grade
   await assertFails(getDoc(feedback(student)));
 });
 
-test('posts keep validated school attribution and omit author names when anonymous', async () => {
+test('posts validate attribution and keep anonymous identities out of the student feed', async () => {
   const path = ['schools', school, 'posts', 'author-attribution'];
-  const post = doc(as(alice), ...path);
+  const aliceDb = as(alice);
+  const peerDb = as(peer);
+  const post = doc(aliceDb, ...path);
+  const identity = (db) => doc(db, 'schools', school, 'anonymousPostAuthors', post.id);
   const named = { authorId: alice.uid, title: 'School update', body: '', anonymous: false };
   await assertFails(setDoc(post, { ...named, authorName: teacher.name }));
   await assertFails(setDoc(post, { ...named, anonymous: true, authorName: alice.name }));
@@ -745,15 +748,32 @@ test('posts keep validated school attribution and omit author names when anonymo
   await assertSucceeds(setDoc(post, named));
   await assertSucceeds(updateDoc(post, { authorName: alice.name }));
 
-  const peerPost = doc(as(peer), ...path);
+  const peerPost = doc(peerDb, ...path);
   assert.equal((await assertSucceeds(getDoc(peerPost))).data().authorName, alice.name);
   await assertFails(getDoc(doc(as(outsider), ...path)));
   await assertFails(getDoc(doc(as(peer), 'users', alice.uid)));
   await assertFails(updateDoc(peerPost, { authorName: peer.name }));
   await assertFails(updateDoc(post, { anonymous: true }));
-  await assertSucceeds(updateDoc(post, { anonymous: true, authorName: deleteField() }));
-  assert.equal((await assertSucceeds(getDoc(peerPost))).data().authorName, undefined);
-  await assertSucceeds(updateDoc(post, { anonymous: false, authorName: alice.name }));
+  const anonymous = { ...named, authorId: 'anonymous', anonymous: true };
+  await assertFails(setDoc(post, anonymous));
+  await assertFails(setDoc(identity(aliceDb), { uid: alice.uid, name: alice.name }));
+  const hideIdentity = writeBatch(aliceDb);
+  hideIdentity.set(post, anonymous);
+  hideIdentity.set(identity(aliceDb), { uid: alice.uid, name: alice.name });
+  await assertSucceeds(hideIdentity.commit());
+  assert.deepEqual((await assertSucceeds(getDoc(peerPost))).data(), anonymous);
+  await assertFails(getDoc(identity(peerDb)));
+  await assertFails(getDocs(query(identity(peerDb).parent, where('uid', '==', alice.uid))));
+  assert.equal((await assertSucceeds(getDoc(identity(aliceDb)))).get('name'), alice.name);
+  const publicFeed = query(peerPost.parent, where('authorId', '==', 'anonymous'));
+  assert.equal((await assertSucceeds(getDocs(publicFeed))).size, 1);
+  await assertFails(deleteDoc(peerPost));
+  await assertFails(deleteDoc(identity(aliceDb)));
+  const remove = writeBatch(aliceDb);
+  remove.delete(post);
+  remove.delete(identity(aliceDb));
+  await assertSucceeds(remove.commit());
+  assert.equal((await getDoc(peerPost)).exists(), false);
 });
 
 test('existing replies can gain the authenticated replier name without sharing profiles', async () => {
@@ -764,7 +784,7 @@ test('existing replies can gain the authenticated replier name without sharing p
     authorId: alice.uid,
     title: 'A school post',
     body: 'Would anyone like to join us?',
-    anonymous: true,
+    anonymous: false,
   }));
 
   const replyPath = [...path, 'replies', 'author-attribution'];
@@ -781,7 +801,7 @@ test('existing replies can gain the authenticated replier name without sharing p
   await assertFails(getDoc(doc(aliceDb, 'users', teacher.uid)));
 });
 
-test('directory publication is opt-in, names-only, and scoped to the school', async () => {
+test('directory publication is opt-in with a verified grade and school scope', async () => {
   const aliceDb = as(alice);
   const teacherDb = as(teacher);
   const own = doc(directory(aliceDb), alice.uid);
@@ -791,12 +811,13 @@ test('directory publication is opt-in, names-only, and scoped to the school', as
   await assertFails(setDoc(own, { name: alice.name, email: email(alice) }));
   await assertFails(setDoc(doc(directory(aliceDb), teacher.uid), { name: teacher.name }));
   await assertFails(setDoc(doc(directory(aliceDb, otherSchool), alice.uid), { name: alice.name }));
-  await assertSucceeds(setDoc(own, { name: alice.name }));
+  await assertFails(setDoc(own, { name: alice.name, grade: 12 }));
+  await assertSucceeds(setDoc(own, { name: alice.name, grade: 11 }));
   await assertSucceeds(setDoc(other, { name: teacher.name }));
 
   const visible = await assertSucceeds(getDocs(query(directory(aliceDb), orderBy('name'))));
   assert.deepEqual(visible.docs.map((member) => member.data()), [
-    { name: alice.name },
+    { name: alice.name, grade: 11 },
     { name: teacher.name },
   ]);
   await assertFails(getDocs(directory(as(outsider))));
@@ -944,10 +965,13 @@ test('messages become readable and writable only when the recipient accepts', as
   const id = 'alice:aaaaaaaaaaaaaaaaaaaa';
   const aliceMessage = doc(messages(aliceDb), id);
   const teacherMessage = doc(messages(teacherDb), id);
+  const typing = (db, uid) => doc(invitation(db, alice, teacher), 'typing', uid);
+  const signal = () => ({ name: alice.name, updatedAt: serverTimestamp() });
 
   await assertFails(getDocs(history(aliceDb)));
   await assertFails(setDoc(aliceMessage, textMessage(alice)));
   await assertSucceeds(setDoc(invitation(aliceDb, alice, teacher), pending(alice, teacher)));
+  await assertFails(setDoc(typing(aliceDb, alice.uid), signal()));
   await assertFails(getDoc(aliceMessage));
   await assertFails(getDocs(history(teacherDb)));
   await assertFails(setDoc(aliceMessage, textMessage(alice)));
@@ -956,6 +980,15 @@ test('messages become readable and writable only when the recipient accepts', as
     invitation(teacherDb, alice, teacher),
     outcome('accepted', { recipientName: teacher.name }),
   ));
+  await assertFails(setDoc(typing(aliceDb, teacher.uid), signal()));
+  await assertFails(setDoc(typing(aliceDb, alice.uid), { ...signal(), draft: 'Private draft' }));
+  await assertFails(setDoc(typing(aliceDb, alice.uid), { ...signal(), name: teacher.name }));
+  await assertSucceeds(setDoc(typing(aliceDb, alice.uid), signal()));
+  const activeTypers = query(typing(teacherDb, alice.uid).parent, orderBy('updatedAt', 'desc'), limit(12));
+  assert.equal((await assertSucceeds(getDocs(activeTypers))).docs[0].get('name'), alice.name);
+  await assertFails(getDoc(typing(as(peer), alice.uid)));
+  await assertFails(deleteDoc(typing(teacherDb, alice.uid)));
+  await assertSucceeds(deleteDoc(typing(aliceDb, alice.uid)));
   const received = new Promise((resolve, reject) => {
     const stop = onSnapshot(history(teacherDb), (snapshot) => {
       if (snapshot.metadata.fromCache || snapshot.empty) return;
@@ -984,6 +1017,7 @@ test('messages become readable and writable only when the recipient accepts', as
   });
   await assertFails(getDoc(aliceMessage));
   await assertFails(getDocs(history(teacherDb)));
+  await assertFails(getDocs(activeTypers));
 });
 
 test('accepted participants send only as themselves and cannot silently rewrite messages', async () => {
@@ -1336,6 +1370,13 @@ test('school and grade chats enforce membership, sender identity, replies and re
     await updateDoc(doc(admin.firestore(), 'users', peer.uid), { grade: 10 });
   });
   const room = (db, id) => collection(db, 'schools', school, 'groupChats', id, 'messages');
+  const typing = (db, id) => collection(db, 'schools', school, 'groupChats', id, 'typing');
+  const signal = () => ({ name: alice.name, updatedAt: serverTimestamp() });
+  await assertSucceeds(setDoc(doc(typing(aliceDb, 'school'), alice.uid), signal()));
+  await assertSucceeds(setDoc(doc(typing(aliceDb, 'grade-11'), alice.uid), signal()));
+  await assertFails(setDoc(doc(typing(aliceDb, 'grade-10'), alice.uid), signal()));
+  await assertSucceeds(getDocs(query(typing(peerDb, 'school'), limit(12))));
+  await assertFails(getDocs(query(typing(peerDb, 'grade-11'), limit(12))));
   const byAlice = 'alice:aaaaaaaaaaaaaaaaaaaa';
   const data = { ...textMessage(alice, 'Welcome back.'), senderName: alice.name };
   await assertSucceeds(setDoc(doc(room(aliceDb, 'school'), byAlice), data));
@@ -1484,6 +1525,33 @@ test('school admin controls private post review and only exact approved content 
   await assertSucceeds(approval(body));
   assert.equal((await assertSucceeds(getDoc(ref(classmate, 'posts', body.id)))).data().body, body.body);
   await assertFails(updateDoc(ref(student, 'posts', body.id), { body: 'Edited after review' }));
+
+  const anonymous = { ...body, id: 'private-author', anonymous: true };
+  const identity = (db) => ref(db, 'anonymousPostAuthors', anonymous.id);
+  const publicPost = (db) => ref(db, 'posts', anonymous.id);
+  await assertSucceeds(setDoc(ref(student, 'postSubmissions', anonymous.id), pendingPost(anonymous)));
+  const { authorName, ...safePost } = { ...anonymous, authorId: 'anonymous' };
+  const approveAnonymous = writeBatch(office);
+  approveAnonymous.set(publicPost(office), safePost);
+  approveAnonymous.set(identity(office), { uid: body.authorId, name: authorName });
+  approveAnonymous.update(ref(office, 'postSubmissions', anonymous.id), { ...reviewed, status: 'approved' });
+  await assertSucceeds(approveAnonymous.commit());
+  const posts = (db) => collection(db, 'schools', schoolId, 'posts');
+  assert.equal((await assertSucceeds(getDocs(posts(office)))).size, 2);
+  await assertFails(getDocs(posts(classmate)));
+  assert.equal((await assertSucceeds(getDocs(query(posts(classmate), where('anonymous', '==', false))))).size, 1);
+  assert.equal((await assertSucceeds(getDocs(query(posts(classmate), where('authorId', '==', 'anonymous'))))).size, 1);
+  assert.equal((await assertSucceeds(getDocs(query(identity(student).parent, where('uid', '==', body.authorId))))).size, 1);
+  assert.deepEqual((await assertSucceeds(getDoc(publicPost(classmate)))).data(), safePost);
+  assert.equal((await assertSucceeds(getDoc(identity(office)))).get('name'), authorName);
+  await assertFails(getDoc(identity(classmate)));
+  await assertFails(getDoc(identity(outside)));
+  await assertFails(deleteDoc(publicPost(classmate)));
+  const remove = writeBatch(office);
+  remove.delete(publicPost(office));
+  remove.delete(identity(office));
+  await assertSucceeds(remove.commit());
+  assert.equal((await getDoc(publicPost(classmate))).exists(), false);
 
   const declined = { ...body, id: 'declined-post' };
   await assertSucceeds(setDoc(ref(student, 'postSubmissions', declined.id), pendingPost(declined)));

@@ -28,11 +28,18 @@ void main() {
         school.id,
         'alex@${school.id}.example',
       );
+      final today = academicDay(DateTime.now());
       await office.markAttendance(
-        ['demo-class', 'demo-design'],
-        academicDay(DateTime.now()),
+        ['demo-design'],
+        today,
         'demo-student',
         AttendanceStatus.present,
+      );
+      await office.markAttendance(
+        ['demo-class'],
+        today,
+        'demo-student',
+        AttendanceStatus.late,
       );
       await boot(tester);
       expect(find.text('My school day'), findsOneWidget);
@@ -43,6 +50,20 @@ void main() {
       expect(find.text('1'), findsOneWidget);
       expect(find.text('2'), findsNothing);
       expect(find.text('Attendance totals'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.widgetWithText(ListTile, 'Environmental Science'),
+          matching: find.text('Late'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.widgetWithText(ListTile, 'Studio Design'),
+          matching: find.text('Present'),
+        ),
+        findsOneWidget,
+      );
       expect(find.byType(ChoiceChip), findsNothing);
       await tester.pageBack();
       await tester.pumpAndSettle();

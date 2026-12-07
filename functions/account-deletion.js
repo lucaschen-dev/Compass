@@ -23,6 +23,11 @@ export async function eraseCompassAccount(database, auth, uid) {
     const school = database.collection('schools').doc(schoolId);
     await deleteMatches(school.collection('posts').where('authorId', '==', uid),
       (ref) => database.recursiveDelete(ref));
+    await deleteMatches(school.collection('anonymousPostAuthors').where('uid', '==', uid),
+      async (ref) => {
+        await database.recursiveDelete(school.collection('posts').doc(ref.id));
+        await ref.delete();
+      });
     await deleteMatches(school.collection('friendRequests')
       .where('participants', 'array-contains', uid),
     (ref) => database.recursiveDelete(ref));
@@ -31,9 +36,16 @@ export async function eraseCompassAccount(database, auth, uid) {
       .where('authorId', '==', uid), (ref) => ref.delete());
     await deleteMatches(school.collection('postSubmissions')
       .where('authorId', '==', uid), (ref) => ref.delete());
+    const groups = school.collection('groupChats');
     for (const roomId of ['school', 'grade-9', 'grade-10', 'grade-11', 'grade-12']) {
-      await deleteMatches(school.collection('groupChats').doc(roomId)
-        .collection('messages').where('senderId', '==', uid), (ref) => ref.delete());
+      const room = groups.doc(roomId);
+      await deleteMatches(room.collection('messages').where('senderId', '==', uid),
+        (ref) => ref.delete());
+      await room.collection('typing').doc(uid).delete();
+    }
+    const joinedGroups = await groups.where('participants', 'array-contains', uid).get();
+    for (const room of joinedGroups.docs) {
+      await room.ref.collection('typing').doc(uid).delete();
     }
     const reports = school.collection('moderationReports');
     await deleteMatches(reports.where('reporterId', '==', uid), (ref) => ref.delete());

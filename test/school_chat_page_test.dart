@@ -283,6 +283,13 @@ class _ChatFixture implements SchoolChatRepository {
   String get uid => 'me';
 
   @override
+  Stream<List<SchoolChatTyper>> watchTyping(String friendUid) =>
+      Stream.value(const []);
+
+  @override
+  Future<void> setTyping(String friendUid, bool typing) async {}
+
+  @override
   String createMessageId() => 'message-${_nextId++}';
 
   @override

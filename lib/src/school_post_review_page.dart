@@ -4,7 +4,12 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app_ui.dart';
 import 'campus_photo_media.dart';
+import 'community_models.dart';
 import 'data/school_post_review.dart';
+
+enum _ReviewSection { posts, photos, published }
+
+enum _ReviewAction { approve, reject, delete }
 
 class SchoolPostReviewPage extends StatefulWidget {
   const SchoolPostReviewPage({super.key, required this.repository});
@@ -18,7 +23,7 @@ class SchoolPostReviewPage extends StatefulWidget {
 class _SchoolPostReviewPageState extends State<SchoolPostReviewPage> {
   late final _policy = widget.repository.watchRequired();
   late var _pending = widget.repository.watchPending();
-  bool _showPhotos = false;
+  _ReviewSection _section = _ReviewSection.posts;
   bool _saving = false;
 
   Future<void> _setRequired(bool required) async {
@@ -30,7 +35,9 @@ class _SchoolPostReviewPageState extends State<SchoolPostReviewPage> {
   Future<void> _read(SchoolPostReviewItem item) async {
     final post = item.post;
     final photos = post.photos.where(isSharedGalleryPhoto).toList();
-    final decision = await showDialog<bool>(
+    final published = item.status == GallerySubmissionStatus.approved;
+    final author = item.authorLabel ?? 'School member';
+    final decision = await showDialog<_ReviewAction>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(post.title),
@@ -39,11 +46,7 @@ class _SchoolPostReviewPageState extends State<SchoolPostReviewPage> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              post.anonymous
-                  ? 'Anonymous post'
-                  : post.authorName ?? 'School member',
-            ),
+            Text(post.anonymous ? 'Anonymous · $author' : author),
             if (post.body.isNotEmpty) ...[
               const SizedBox(height: 12),
               SelectableText(post.body),
@@ -66,23 +69,47 @@ class _SchoolPostReviewPageState extends State<SchoolPostReviewPage> {
             onPressed: () => Navigator.pop(context),
             child: const Text('Close'),
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Reject'),
-          ),
-          FilledButton(
-            onPressed: photos.length == post.photos.length
-                ? () => Navigator.pop(context, true)
-                : null,
-            child: const Text('Approve'),
-          ),
+          if (published)
+            TextButton(
+              onPressed: () => Navigator.pop(context, _ReviewAction.delete),
+              child: const Text('Delete post'),
+            )
+          else ...[
+            TextButton(
+              onPressed: () => Navigator.pop(context, _ReviewAction.reject),
+              child: const Text('Reject'),
+            ),
+            FilledButton(
+              onPressed: photos.length == post.photos.length
+                  ? () => Navigator.pop(context, _ReviewAction.approve)
+                  : null,
+              child: const Text('Approve'),
+            ),
+          ],
         ],
       ),
     );
     if (decision == null || !mounted) return;
+    if (decision == _ReviewAction.delete) {
+      if (await confirmAction(
+            context,
+            title: 'Delete this post and its comments?',
+            action: 'Delete',
+          ) &&
+          mounted) {
+        await appSave(
+          context,
+          () => widget.repository.deletePublished(post.id),
+        );
+      }
+      return;
+    }
     await appSave(
       context,
-      () => widget.repository.decide(item, approve: decision),
+      () => widget.repository.decide(
+        item,
+        approve: decision == _ReviewAction.approve,
+      ),
     );
   }
 
@@ -110,21 +137,32 @@ class _SchoolPostReviewPageState extends State<SchoolPostReviewPage> {
         const SizedBox(height: 16),
         Align(
           alignment: AlignmentDirectional.centerStart,
-          child: SegmentedButton<bool>(
+          child: SegmentedButton<_ReviewSection>(
             segments: const [
-              ButtonSegment(value: false, label: Text('Posts')),
-              ButtonSegment(value: true, label: Text('Photos')),
+              ButtonSegment(value: _ReviewSection.posts, label: Text('Posts')),
+              ButtonSegment(
+                value: _ReviewSection.photos,
+                label: Text('Photos'),
+              ),
+              ButtonSegment(
+                value: _ReviewSection.published,
+                label: Text('Published'),
+              ),
             ],
-            selected: {_showPhotos},
+            selected: {_section},
             onSelectionChanged: (value) => setState(() {
-              _showPhotos = value.single;
-              _pending = widget.repository.watchPending(photos: _showPhotos);
+              _section = value.single;
+              _pending = _section == _ReviewSection.published
+                  ? widget.repository.watchPublished()
+                  : widget.repository.watchPending(
+                      photos: _section == _ReviewSection.photos,
+                    );
             }),
           ),
         ),
         const SizedBox(height: 16),
         StreamBuilder<List<SchoolPostReviewItem>>(
-          key: ValueKey(_showPhotos),
+          key: ValueKey(_section),
           stream: _pending,
           builder: (context, snapshot) {
             if (snapshot.hasError) {
@@ -135,7 +173,11 @@ class _SchoolPostReviewPageState extends State<SchoolPostReviewPage> {
             }
             final items = snapshot.requireData;
             if (items.isEmpty) {
-              return const Text('Nothing is waiting for review.');
+              return Text(
+                _section == _ReviewSection.published
+                    ? 'No published posts.'
+                    : 'Nothing is waiting for review.',
+              );
             }
             return Column(
               children: [

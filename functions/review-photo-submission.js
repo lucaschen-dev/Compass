@@ -76,8 +76,22 @@ if (action === '--inspect') {
       if (deletion.exists || profile.get('schoolId') !== schoolId) {
         throw new Error('The submitter no longer has an active account at this school.');
       }
-      const { status, submittedAt, ...published } = album;
-      transaction.create(post, { ...published, at: new Date().toISOString() });
+      const { status, submittedAt, authorName, ...published } = album;
+      const anonymous = album.anonymous === true;
+      if (anonymous) {
+        const name = profile.get('name');
+        transaction.create(school.collection('anonymousPostAuthors').doc(postId), {
+          uid: album.authorId,
+          ...(typeof name === 'string' ? { name } : {}),
+        });
+      }
+      transaction.create(post, {
+        ...published,
+        anonymous,
+        authorId: anonymous ? 'anonymous' : album.authorId,
+        ...(!anonymous && typeof authorName === 'string' ? { authorName } : {}),
+        at: new Date().toISOString(),
+      });
     }
     transaction.update(submission, {
       status: action === '--approve' ? 'approved' : 'rejected',

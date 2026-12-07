@@ -8,7 +8,6 @@ import 'compass_policy_links.dart';
 import 'community_feed.dart';
 import 'community_models.dart';
 import 'moderation/text_moderation.dart';
-import 'school_demo.dart';
 import 'school_moderation_ui.dart';
 import 'data/school_post_review.dart';
 import 'school_post_review_page.dart';
@@ -22,10 +21,8 @@ class CommunityProfilePage extends StatefulWidget {
     required this.themeMode,
     required this.onChangeTheme,
     required this.onLogout,
-    required this.onSwitchSchool,
     this.cloudBacked = false,
     this.onOpenFriends,
-    this.onEditInterests,
     this.onRequestDeletion,
     this.schoolSignInSettings,
     this.review,
@@ -37,9 +34,8 @@ class CommunityProfilePage extends StatefulWidget {
   final ThemeMode themeMode;
   final Future<void> Function(ThemeMode) onChangeTheme;
   final Future<void> Function() onLogout;
-  final VoidCallback onSwitchSchool;
   final bool cloudBacked;
-  final VoidCallback? onOpenFriends, onEditInterests;
+  final VoidCallback? onOpenFriends;
   final Future<void> Function(String receipt)? onRequestDeletion;
   final WidgetBuilder? schoolSignInSettings;
   final SchoolPostReview? review;
@@ -103,7 +99,10 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
                     child: IconButton.filledTonal(
                       tooltip: 'Change profile photo',
                       onPressed: _photo,
-                      icon: const Icon(CupertinoIcons.camera, size: 18),
+                      icon: const Icon(
+                        CupertinoIcons.camera,
+                        size: compassActionIconSize,
+                      ),
                     ),
                   ),
                 ],
@@ -151,7 +150,11 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
                 thumbColor: colors.surface,
                 padding: const EdgeInsets.all(3),
                 children: {
-                  for (final (index, label) in ['Posts', '收藏', 'About'].indexed)
+                  for (final (index, label) in [
+                    'Posts',
+                    'Bookmarks',
+                    'About',
+                  ].indexed)
                     index: Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 14,
@@ -207,7 +210,9 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 40),
                 child: Text(
-                  _tab == 0 ? 'Your posts will appear here.' : '还没有收藏的帖子。',
+                  _tab == 0
+                      ? 'Your posts will appear here.'
+                      : 'No bookmarked posts yet.',
                 ),
               )
             else
@@ -223,14 +228,6 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
                 trailing: const Icon(CupertinoIcons.chevron_right, size: 15),
                 onTap: widget.onOpenFriends,
               ),
-            if (widget.onEditInterests case final edit?)
-              ListTile(
-                contentPadding: const EdgeInsets.symmetric(vertical: 12),
-                leading: const Icon(CupertinoIcons.heart),
-                title: const Text('Interests'),
-                trailing: const Icon(CupertinoIcons.chevron_right, size: 15),
-                onTap: edit,
-              ),
             ListTile(
               contentPadding: const EdgeInsets.symmetric(vertical: 12),
               leading: const Icon(CupertinoIcons.gear),
@@ -240,12 +237,10 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
                 context,
                 MaterialPageRoute<void>(
                   builder: (_) => _SettingsPage(
-                    school: widget.c.school,
                     email: widget.email,
                     mode: widget.themeMode,
                     onChangeTheme: widget.onChangeTheme,
                     onLogout: widget.onLogout,
-                    onSwitchSchool: widget.onSwitchSchool,
                     community: widget.c,
                     cloudBacked: widget.cloudBacked,
                     demoReview: widget.showDemoReview ? widget.review : null,
@@ -376,12 +371,10 @@ class _EditProfileState extends State<_EditProfile> {
 
 class _SettingsPage extends StatefulWidget {
   const _SettingsPage({
-    required this.school,
     required this.email,
     required this.mode,
     required this.onChangeTheme,
     required this.onLogout,
-    required this.onSwitchSchool,
     required this.community,
     required this.cloudBacked,
     this.demoReview,
@@ -389,12 +382,10 @@ class _SettingsPage extends StatefulWidget {
     this.onRequestDeletion,
     this.schoolSignInSettings,
   });
-  final DemoSchool school;
   final String email;
   final ThemeMode mode;
   final Future<void> Function(ThemeMode) onChangeTheme;
   final Future<void> Function() onLogout;
-  final VoidCallback onSwitchSchool;
   final CommunityController community;
   final bool cloudBacked;
   final SchoolPostReview? demoReview;
@@ -442,15 +433,6 @@ class _SettingsPageState extends State<_SettingsPage> {
                 },
         ),
         const SizedBox(height: 36),
-        const Divider(),
-        ListTile(
-          contentPadding: const EdgeInsets.symmetric(vertical: 10),
-          leading: const Icon(Icons.school_outlined),
-          title: const Text('Switch school'),
-          subtitle: Text(shortSchoolName(widget.school)),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: widget.onSwitchSchool,
-        ),
         const Divider(),
         ListTile(
           contentPadding: const EdgeInsets.symmetric(vertical: 10),
@@ -528,10 +510,12 @@ class _ChatNotificationPreference extends StatefulWidget {
   final SchoolChatPush push;
 
   @override
-  State<_ChatNotificationPreference> createState() => _ChatNotificationPreferenceState();
+  State<_ChatNotificationPreference> createState() =>
+      _ChatNotificationPreferenceState();
 }
 
-class _ChatNotificationPreferenceState extends State<_ChatNotificationPreference> {
+class _ChatNotificationPreferenceState
+    extends State<_ChatNotificationPreference> {
   late var _value = widget.push.enabled;
   bool _saving = false;
 
@@ -542,13 +526,15 @@ class _ChatNotificationPreferenceState extends State<_ChatNotificationPreference
     } on StateError catch (error) {
       if (mounted) showAppError(context, error.message);
     } catch (_) {
-      if (mounted) showAppError(context, 'Could not update message notifications.');
+      if (mounted) {
+        showAppError(context, 'Could not update message notifications.');
+      }
     } finally {
       if (mounted) {
         setState(() {
-        _saving = false;
-        _value = widget.push.enabled;
-      });
+          _saving = false;
+          _value = widget.push.enabled;
+        });
       }
     }
   }

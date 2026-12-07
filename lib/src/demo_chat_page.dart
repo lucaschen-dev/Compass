@@ -522,6 +522,9 @@ class _ConversationPageState extends State<ConversationPage> {
   ChatMessage? _editing;
   ({TextEditingValue draft, String? reply, String? photo})? _beforeEdit;
   bool _busy = false, _pickingPhoto = false;
+  int _sentCount = 0;
+  Timer? _demoTyping;
+  String? _demoTyper;
   Timer? _draft;
   ChatThread get thread =>
       widget.c.threads.firstWhere((t) => t.id == widget.threadId);
@@ -543,6 +546,7 @@ class _ConversationPageState extends State<ConversationPage> {
   @override
   void dispose() {
     if (_draft?.isActive == true) _saveDraft(_text.text);
+    _demoTyping?.cancel();
     _draft?.cancel();
     _messages.dispose();
     _composerFocus.dispose();
@@ -608,10 +612,18 @@ class _ConversationPageState extends State<ConversationPage> {
               !MediaQuery.disableAnimationsOf(context)) {
             _enteringMessage = lastMessage.id;
           }
+          _sentCount++;
           if (_text.text == text) _text.clear();
           if (_replyTo == replyTo) _replyTo = null;
           if (_photo == photo) _photo = null;
+          if (!thread.group) _demoTyper = thread.name;
         });
+        if (_demoTyper != null) {
+          _demoTyping?.cancel();
+          _demoTyping = Timer(const Duration(seconds: 3), () {
+            if (mounted) setState(() => _demoTyper = null);
+          });
+        }
         _showLatest();
       }
     } catch (_) {
@@ -1018,7 +1030,7 @@ class _ConversationPageState extends State<ConversationPage> {
         earlier == null ||
         time.difference(earlier.at).inMinutes >= 35 ||
         !DateUtils.isSameDay(time, earlier.at.toLocal());
-    final row = Builder(
+    return Builder(
       builder: (anchor) => SwipeReply(
         onActions: () => _actions(anchor, message),
         onReply: _unavailable || message.unsent
@@ -1051,6 +1063,14 @@ class _ConversationPageState extends State<ConversationPage> {
               context,
               own: own,
               unsent: message.unsent,
+              onSendAnimationEnd:
+                  message.id == _enteringMessage && !message.unsent
+                  ? () {
+                      if (_enteringMessage == message.id) {
+                        _enteringMessage = null;
+                      }
+                    }
+                  : null,
               child: message.unsent
                   ? Padding(
                       padding: const EdgeInsets.symmetric(vertical: 8),
@@ -1063,8 +1083,6 @@ class _ConversationPageState extends State<ConversationPage> {
                     )
                   : ChatBubble(
                       own: own,
-                      joinedAbove: above,
-                      joinedBelow: below,
                       reactions: [if (reaction.isNotEmpty) reaction],
                       quote: message.replyTo == null
                           ? null
@@ -1118,19 +1136,11 @@ class _ConversationPageState extends State<ConversationPage> {
         ),
       ),
     );
-    return message.id == _enteringMessage
-        ? chatSendMotion(
-            context,
-            row,
-            onEnd: () {
-              if (_enteringMessage == message.id) _enteringMessage = null;
-            },
-          )
-        : row;
   }
 
   Widget _composer(ChatMessage? reply) => Column(
     children: [
+      chatTypingNotice(context, [?(_demoTyper)]),
       const Divider(),
       Padding(
         padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
@@ -1176,6 +1186,7 @@ class _ConversationPageState extends State<ConversationPage> {
               editing: _editing != null,
               sending: _busy,
               hasPhoto: _photo != null,
+              sentCount: _sentCount,
               onAttach: _pickPhoto,
               onChanged: _draftChanged,
             ),
@@ -1193,12 +1204,12 @@ class _ConversationPageState extends State<ConversationPage> {
         onClose: _busy ? null : close,
       );
 
-  Future<void> _pickPhoto() async {
+  Future<void> _pickPhoto(BuildContext anchor) async {
     if (_pickingPhoto) return;
     _pickingPhoto = true;
     try {
       final photo = await chooseChatPhoto(
-        context,
+        anchor,
         maxBytes: schoolChatPhotoLimit,
       );
       if (mounted && photo != null && _editing == null) {

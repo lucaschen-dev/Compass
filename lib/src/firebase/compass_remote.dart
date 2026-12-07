@@ -38,7 +38,7 @@ class CompassRemote {
   final Future<void> Function(UserSchoolState state) applyState;
   final ValueNotifier<String?> notice;
 
-  late final FriendRepository friends = FirebaseFriendRepository(
+  late final FirebaseFriendRepository friends = FirebaseFriendRepository(
     firestore: gateway.firestore,
     auth: gateway.auth,
     schoolId: school.id,
@@ -56,7 +56,10 @@ class CompassRemote {
     uid,
   );
   late final SchoolChatPush chatPush = SchoolChatPush(
-    gateway.firestore, gateway.preferences, school.id, uid,
+    gateway.firestore,
+    gateway.preferences,
+    school.id,
+    uid,
   );
   late final Stream<int?> enrolledGrade = gateway.firestore
       .collection('users')
@@ -128,6 +131,7 @@ class CompassRemote {
   Future<void> hydrate(CommunityController controller) async {
     this.controller = controller;
     controller.moderation = moderation;
+    unawaited(friends.refreshProfileListing().catchError((Object _) {}));
     _suppress = true;
     try {
       await gateway.listSchools();

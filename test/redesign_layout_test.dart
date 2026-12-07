@@ -73,11 +73,18 @@ void main() {
       expect(feedback, ['HapticFeedbackType.selectionClick']);
       await tapVisible(tester, find.text('Maya Chen'));
       await tapVisible(tester, find.byTooltip('Add attachment'));
+      expect(
+        tester
+            .getRect(find.byKey(const ValueKey('chat-attachment-menu')))
+            .bottom,
+        lessThan(tester.getRect(find.byTooltip('Add attachment')).top),
+      );
       expect(find.text('Photo library'), findsOneWidget);
       expect(find.text('Camera'), findsOneWidget);
       expect(find.text('Browse files'), findsOneWidget);
-      await tester.pageBack();
+      await tester.tapAt(const Offset(200, 140));
       await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('chat-attachment-menu')), findsNothing);
       expect(find.byTooltip('Add attachment'), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
@@ -252,7 +259,10 @@ void main() {
         expect(find.text('Anyone up for a match?'), findsOneWidget);
         expect(find.text('Where is the art studio?'), findsNothing);
         await destination(tester, 'Resources');
-        await tapVisible(tester, find.text('Faculty & classrooms'));
+        expect(find.text('Faculty & classrooms'), findsNothing);
+        await destination(tester, 'Community');
+        await tapVisible(tester, find.text('First week'));
+        await tapVisible(tester, find.text('Find an adviser or classroom'));
         expect(find.text('Morgan Lee'), findsOneWidget);
         await tester.pageBack();
         await tester.pumpAndSettle();
@@ -305,8 +315,8 @@ void main() {
         expect(find.text('Environmental Science'), findsOneWidget);
         expect(find.text('English'), findsNothing);
         expect(find.text('School calendar'), findsNothing);
-        await destination(tester, 'Resources');
-        await tapVisible(tester, find.text('School calendar'));
+        await destination(tester, 'Community');
+        await tapVisible(tester, find.text('Calendar'));
         await tapVisible(tester, find.text('Week'));
         await tapVisible(tester, find.text('Day'));
         await tapVisible(tester, find.text('Month'));

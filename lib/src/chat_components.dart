@@ -133,7 +133,7 @@ class ChatInboxHeader extends StatelessWidget {
             minimumSize: const Size.square(44),
             padding: const EdgeInsets.all(8),
           );
-    final contacts = Icon(CupertinoIcons.person_2, size: mac ? 17 : 20);
+    const contacts = Icon(CupertinoIcons.person_2, size: compassActionIconSize);
     return Padding(
       padding: EdgeInsets.fromLTRB(
         split ? 14 : 16,
@@ -151,7 +151,10 @@ class ChatInboxHeader extends StatelessWidget {
                   tooltip: 'Back to campus',
                   onPressed: onClose,
                   style: toolbarButton,
-                  icon: Icon(CupertinoIcons.chevron_left, size: mac ? 15 : 18),
+                  icon: const Icon(
+                    CupertinoIcons.chevron_left,
+                    size: compassActionIconSize,
+                  ),
                 ),
               Expanded(
                 child: Text(
@@ -183,7 +186,10 @@ class ChatInboxHeader extends StatelessWidget {
                   tooltip: 'Blocked people',
                   onPressed: onBlocked,
                   style: toolbarButton,
-                  icon: Icon(CupertinoIcons.nosign, size: mac ? 16 : 19),
+                  icon: const Icon(
+                    CupertinoIcons.nosign,
+                    size: compassActionIconSize,
+                  ),
                 ),
               if (onCompose != null)
                 IconButton(
@@ -191,7 +197,10 @@ class ChatInboxHeader extends StatelessWidget {
                   onPressed: onCompose,
                   style: toolbarButton,
                   color: colors.primary,
-                  icon: Icon(CupertinoIcons.square_pencil, size: mac ? 17 : 21),
+                  icon: const Icon(
+                    CupertinoIcons.square_pencil,
+                    size: compassActionIconSize,
+                  ),
                 ),
             ],
           ),
@@ -216,7 +225,10 @@ class ChatInboxHeader extends StatelessWidget {
                                 )
                               : null,
                           prefixIcon: mac
-                              ? const Icon(CupertinoIcons.search, size: 15)
+                              ? const Icon(
+                                  CupertinoIcons.search,
+                                  size: compassActionIconSize,
+                                )
                               : null,
                           prefixIconConstraints: mac
                               ? const BoxConstraints(minWidth: 30)
@@ -236,7 +248,7 @@ class ChatInboxHeader extends StatelessWidget {
                           ? CupertinoIcons.line_horizontal_3_decrease_circle
                           : CupertinoIcons
                                 .line_horizontal_3_decrease_circle_fill,
-                      size: mac ? 18 : 22,
+                      size: compassActionIconSize,
                       color: filter == 'All'
                           ? colors.onSurfaceVariant
                           : colors.primary,
@@ -275,48 +287,121 @@ Widget chatMessageChange(
   required bool own,
   required bool unsent,
   required Widget child,
-}) => AnimatedSwitcher(
-  duration: MediaQuery.disableAnimationsOf(context)
-      ? Duration.zero
-      : const Duration(milliseconds: 190),
-  switchInCurve: Curves.easeOutCubic,
-  switchOutCurve: Curves.easeInCubic,
-  transitionBuilder: (child, animation) => FadeTransition(
-    opacity: animation,
-    child: ScaleTransition(
-      alignment: own ? Alignment.centerRight : Alignment.centerLeft,
-      scale: Tween(begin: .88, end: 1.0).animate(animation),
-      child: child,
+  VoidCallback? onSendAnimationEnd,
+}) {
+  final alignment = own ? Alignment.centerRight : Alignment.centerLeft;
+  return _ChatSendMotion(
+    onEnd: onSendAnimationEnd,
+    child: AnimatedSwitcher(
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 190),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      transitionBuilder: (child, animation) => FadeTransition(
+        opacity: animation,
+        child: ScaleTransition(
+          alignment: alignment,
+          scale: Tween(begin: .88, end: 1.0).animate(animation),
+          child: child,
+        ),
+      ),
+      layoutBuilder: (current, previous) =>
+          Stack(alignment: alignment, children: [...previous, ?current]),
+      child: KeyedSubtree(key: ValueKey(unsent), child: child),
     ),
-  ),
-  layoutBuilder: (current, previous) => Stack(
-    alignment: own ? Alignment.centerRight : Alignment.centerLeft,
-    children: [...previous, ?current],
-  ),
-  child: KeyedSubtree(key: ValueKey(unsent), child: child),
-);
+  );
+}
 
-Widget chatSendMotion(
-  BuildContext context,
-  Widget child, {
-  required VoidCallback onEnd,
-}) => MediaQuery.disableAnimationsOf(context)
-    ? child
-    : TweenAnimationBuilder<double>(
-        tween: Tween(begin: 0, end: 1),
-        duration: const Duration(milliseconds: 250),
-        curve: Curves.easeOutCubic,
-        onEnd: onEnd,
-        child: child,
-        builder: (context, value, child) => Transform.translate(
-          offset: Offset((1 - value) * 8, (1 - value) * 17),
-          child: Transform.scale(
-            scale: .94 + .06 * value,
-            alignment: Alignment.bottomRight,
-            child: Opacity(opacity: .34 + .66 * value, child: child),
-          ),
+class _ChatSendMotion extends StatefulWidget {
+  const _ChatSendMotion({required this.child, this.onEnd});
+
+  final Widget child;
+  final VoidCallback? onEnd;
+
+  @override
+  State<_ChatSendMotion> createState() => _ChatSendMotionState();
+}
+
+class _ChatSendMotionState extends State<_ChatSendMotion>
+    with SingleTickerProviderStateMixin {
+  AnimationController? _motion;
+  bool _reducedMotion = false;
+
+  static final _settleScale = TweenSequence<double>([
+    TweenSequenceItem(
+      tween: Tween(
+        begin: .74,
+        end: 1.055,
+      ).chain(CurveTween(curve: Curves.easeOutCubic)),
+      weight: 72,
+    ),
+    TweenSequenceItem(
+      tween: Tween(
+        begin: 1.055,
+        end: 1.0,
+      ).chain(CurveTween(curve: Curves.easeInOut)),
+      weight: 28,
+    ),
+  ]);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reducedMotion = MediaQuery.disableAnimationsOf(context);
+    if (_reducedMotion) {
+      _motion?.value = 1;
+    } else {
+      _start();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _ChatSendMotion oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _start();
+  }
+
+  void _start() {
+    final finish = widget.onEnd;
+    if (_reducedMotion || _motion != null || finish == null) return;
+    _motion =
+        AnimationController(
+            vsync: this,
+            duration: const Duration(milliseconds: 480),
+          )
+          ..addStatusListener((status) {
+            if (status == AnimationStatus.completed) finish();
+          })
+          ..forward();
+  }
+
+  @override
+  void dispose() {
+    _motion?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _motion ?? const AlwaysStoppedAnimation(1.0),
+    child: widget.child,
+    builder: (context, child) {
+      final progress = _motion?.value;
+      if (progress == null) return child!;
+      final lift = Curves.easeOutCubic.transform(progress);
+      final fade = Curves.easeOut.transform((progress / .43).clamp(0.0, 1.0));
+      return Transform.translate(
+        offset: Offset(16 * (1 - lift), 42 * (1 - lift)),
+        child: Transform.scale(
+          scale: _settleScale.transform(progress),
+          alignment: Alignment.bottomRight,
+          child: Opacity(opacity: .22 + .78 * fade, child: child),
         ),
       );
+    },
+  );
+}
 
 class ChatThreadRow extends StatelessWidget {
   const ChatThreadRow({
@@ -379,7 +464,7 @@ class ChatThreadRow extends StatelessWidget {
                     child: Icon(
                       CupertinoIcons.person_2_fill,
                       color: colors.primary,
-                      size: mac ? 16 : 18,
+                      size: compassActionIconSize,
                     ),
                   )
                 : StudentAvatar(
@@ -541,6 +626,41 @@ TextStyle? _macChatText(TextStyle? style, {double weight = 440}) =>
       fontVariations: [FontVariation('wght', weight)],
     );
 
+Widget chatTypingNotice(BuildContext context, List<String> names) {
+  final label = switch (names.length) {
+    0 => null,
+    1 => '${names.first} is typing…',
+    2 => '${names[0]} and ${names[1]} are typing…',
+    _ => '${names.first} and ${names.length - 1} others are typing…',
+  };
+  final theme = Theme.of(context);
+  final notice = label == null
+      ? const SizedBox.shrink()
+      : Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ),
+        );
+  if (MediaQuery.disableAnimationsOf(context)) return notice;
+  return AnimatedSize(
+    duration: const Duration(milliseconds: 180),
+    curve: Curves.easeOutCubic,
+    child: notice,
+  );
+}
+
 class ChatInputBar extends StatelessWidget {
   const ChatInputBar({
     super.key,
@@ -552,6 +672,7 @@ class ChatInputBar extends StatelessWidget {
     required this.editing,
     required this.sending,
     required this.hasPhoto,
+    required this.sentCount,
     this.onChanged,
     this.onAttach,
   });
@@ -560,51 +681,47 @@ class ChatInputBar extends StatelessWidget {
   final FocusNode focus;
   final KeyEventResult Function(FocusNode, KeyEvent) onKeyEvent;
   final VoidCallback onSend;
-  final int maxLength;
+  final int maxLength, sentCount;
   final bool editing, sending, hasPhoto;
   final ValueChanged<String>? onChanged;
-  final VoidCallback? onAttach;
+  final ValueChanged<BuildContext>? onAttach;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final mac = usesMacChatLayout;
-    final motion = MediaQuery.disableAnimationsOf(context)
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final motion = reducedMotion
         ? Duration.zero
         : const Duration(milliseconds: 130);
     return Row(
       children: [
         if (!editing) ...[
-          IconButton.filledTonal(
-            tooltip: 'Add attachment',
-            style: IconButton.styleFrom(
-              backgroundColor: colors.surfaceContainerLow,
-              foregroundColor: colors.onSurface,
-              minimumSize: Size.square(mac ? 34 : 44),
-              padding: mac ? EdgeInsets.zero : null,
-              tapTargetSize: mac ? MaterialTapTargetSize.shrinkWrap : null,
+          Builder(
+            builder: (anchor) => IconButton.filledTonal(
+              tooltip: 'Add attachment',
+              style: IconButton.styleFrom(
+                backgroundColor: colors.surfaceContainerLow,
+                foregroundColor: colors.onSurface,
+                minimumSize: Size.square(mac ? 34 : 44),
+                padding: mac ? EdgeInsets.zero : null,
+                tapTargetSize: mac ? MaterialTapTargetSize.shrinkWrap : null,
+              ),
+              onPressed: sending || onAttach == null
+                  ? null
+                  : () => onAttach!(anchor),
+              icon: const Icon(
+                CupertinoIcons.plus,
+                size: compassActionIconSize,
+              ),
             ),
-            onPressed: sending ? null : onAttach,
-            icon: Icon(CupertinoIcons.plus, size: mac ? 16 : 20),
           ),
           const SizedBox(width: 7),
         ],
         Expanded(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: mac
-                  ? Color.alphaBlend(
-                      colors.onSurface.withValues(alpha: .035),
-                      chatCanvasColor(context) ?? colors.surface,
-                    )
-                  : colors.surfaceContainerLow,
-              borderRadius: BorderRadius.circular(mac ? 18 : 24),
-              border: Border.all(
-                color: colors.outlineVariant,
-                width: mac ? .8 : 1,
-              ),
-            ),
+          child: CompassGlass(
+            radius: BorderRadius.circular(mac ? 18 : 24),
             child: Row(
               children: [
                 Expanded(
@@ -650,44 +767,23 @@ class ChatInputBar extends StatelessWidget {
                         builder: (context, value, _) {
                           final ready =
                               value.text.trim().isNotEmpty || hasPhoto;
-                          final button = IconButton.filled(
-                            tooltip: editing ? 'Save edit' : 'Send message',
-                            onPressed: ready && !sending ? onSend : null,
-                            style: IconButton.styleFrom(
-                              backgroundColor: mac ? macChatAccent : null,
-                              foregroundColor: mac ? Colors.white : null,
-                              minimumSize: Size.square(mac ? 26 : 34),
-                              fixedSize: mac ? const Size.square(26) : null,
-                              padding: EdgeInsets.zero,
-                              tapTargetSize: mac
-                                  ? MaterialTapTargetSize.shrinkWrap
-                                  : null,
+                          return TweenAnimationBuilder<double>(
+                            key: ValueKey(sentCount),
+                            tween: Tween(
+                              begin: reducedMotion || sentCount == 0
+                                  ? 1.0
+                                  : 0.0,
+                              end: 1.0,
                             ),
-                            icon: sending
-                                ? const SizedBox.square(
-                                    dimension: 15,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  )
-                                : Icon(
-                                    editing
-                                        ? CupertinoIcons.check_mark
-                                        : mac
-                                        ? Icons.arrow_upward_rounded
-                                        : CupertinoIcons.arrow_up,
-                                    size: mac ? 17 : 18,
-                                  ),
-                          );
-                          if (!mac) return button;
-                          return AnimatedScale(
-                            scale: ready || sending ? 1 : .84,
-                            duration: motion,
-                            curve: Curves.easeOutCubic,
-                            child: AnimatedOpacity(
-                              opacity: ready || sending ? 1 : 0,
-                              duration: motion,
-                              child: button,
+                            duration: reducedMotion
+                                ? Duration.zero
+                                : const Duration(milliseconds: 320),
+                            builder: (context, progress, _) => _sendButton(
+                              colors,
+                              mac: mac,
+                              ready: ready,
+                              progress: progress,
+                              showDuration: motion,
                             ),
                           );
                         },
@@ -702,20 +798,84 @@ class ChatInputBar extends StatelessWidget {
       ],
     );
   }
+
+  Widget _sendButton(
+    ColorScheme colors, {
+    required bool mac,
+    required bool ready,
+    required double progress,
+    required Duration showDuration,
+  }) {
+    final confirming = progress < 1 && !sending && !editing;
+    final bounce = confirming ? math.sin(math.pi * progress) : 0.0;
+    final fade = Curves.easeIn.transform(progress);
+    final button = IconButton.filled(
+      tooltip: editing ? 'Save edit' : 'Send message',
+      onPressed: ready && !sending ? onSend : null,
+      style: IconButton.styleFrom(
+        backgroundColor: mac ? macChatAccent : null,
+        foregroundColor: mac ? Colors.white : null,
+        disabledBackgroundColor: confirming
+            ? Color.lerp(
+                mac ? macChatAccent : colors.primary,
+                colors.onSurface.withValues(alpha: .12),
+                fade,
+              )
+            : null,
+        disabledForegroundColor: confirming
+            ? Color.lerp(
+                mac ? Colors.white : colors.onPrimary,
+                colors.onSurface.withValues(alpha: .38),
+                fade,
+              )
+            : null,
+        minimumSize: Size.square(mac ? 26 : 34),
+        fixedSize: mac ? const Size.square(26) : null,
+        padding: EdgeInsets.zero,
+        tapTargetSize: mac ? MaterialTapTargetSize.shrinkWrap : null,
+      ),
+      icon: sending
+          ? const SizedBox.square(
+              dimension: 15,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : Transform.translate(
+              offset: Offset(0, -6 * bounce),
+              child: Icon(
+                editing
+                    ? CupertinoIcons.check_mark
+                    : mac
+                    ? Icons.arrow_upward_rounded
+                    : CupertinoIcons.arrow_up,
+                size: compassActionIconSize,
+              ),
+            ),
+    );
+    if (!mac) return button;
+    final visible = ready || sending || confirming;
+    return AnimatedScale(
+      scale: visible ? 1 : .84,
+      duration: showDuration,
+      curve: Curves.easeOutCubic,
+      child: AnimatedOpacity(
+        opacity: visible ? 1 : 0,
+        duration: showDuration,
+        child: button,
+      ),
+    );
+  }
 }
 
 class ChatBubble extends StatelessWidget {
   const ChatBubble({
     super.key,
     required this.own,
-    required this.joinedAbove,
-    required this.joinedBelow,
     required this.child,
     this.quote,
     this.reactions = const [],
   });
 
-  final bool own, joinedAbove, joinedBelow;
+  final bool own;
   final Widget child;
   final ChatQuote? quote;
   final List<String> reactions;
@@ -724,8 +884,6 @@ class ChatBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final mac = usesMacChatLayout;
-    final large = Radius.circular(mac ? 16 : 19);
-    const small = Radius.circular(6);
     final hasReactionBadge = mac && reactions.isNotEmpty;
     final fill = own
         ? (mac ? macChatAccent : colors.primaryContainer)
@@ -734,17 +892,14 @@ class ChatBubble extends StatelessWidget {
               ? const Color(0xff2d3036)
               : const Color(0xffeef0f4))
         : colors.surfaceContainerHigh;
-    final shape = BorderRadiusDirectional.only(
-      topStart: !own && joinedAbove ? small : large,
-      topEnd: own && joinedAbove ? small : large,
-      bottomStart: !own && (joinedBelow || mac) ? small : large,
-      bottomEnd: own && (joinedBelow || mac) ? small : large,
-    );
     final bubble = DecoratedBox(
-      decoration: BoxDecoration(borderRadius: shape, color: fill),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(mac ? 16 : 19),
+        color: fill,
+      ),
       child: Padding(
         padding: mac
-            ? EdgeInsets.fromLTRB(11, hasReactionBadge ? 13 : 7, 11, 7)
+            ? const EdgeInsets.symmetric(horizontal: 11, vertical: 7)
             : const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -753,41 +908,13 @@ class ChatBubble extends StatelessWidget {
         ),
       ),
     );
-    final bubbleWithTail = mac && !joinedBelow
-        ? Padding(
-            padding: EdgeInsetsDirectional.only(
-              start: own ? 0 : 5,
-              end: own ? 5 : 0,
-            ),
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                PositionedDirectional(
-                  bottom: 0,
-                  start: own ? null : -5,
-                  end: own ? -5 : null,
-                  child: CustomPaint(
-                    size: const Size(12, 11),
-                    painter: _BubbleTail(
-                      color: fill,
-                      pointsLeft:
-                          own !=
-                          (Directionality.of(context) == TextDirection.ltr),
-                    ),
-                  ),
-                ),
-                bubble,
-              ],
-            ),
-          )
-        : bubble;
     final message = hasReactionBadge
         ? Padding(
             padding: const EdgeInsets.only(top: 12),
             child: Stack(
               clipBehavior: Clip.none,
               children: [
-                bubbleWithTail,
+                bubble,
                 PositionedDirectional(
                   top: -12,
                   end: 5,
@@ -812,7 +939,7 @@ class ChatBubble extends StatelessWidget {
               ],
             ),
           )
-        : bubbleWithTail;
+        : bubble;
     final presentation = mac && quote != null
         ? Column(
             mainAxisSize: MainAxisSize.min,
@@ -836,33 +963,6 @@ class ChatBubble extends StatelessWidget {
       ),
     );
   }
-}
-
-class _BubbleTail extends CustomPainter {
-  const _BubbleTail({required this.color, required this.pointsLeft});
-
-  final Color color;
-  final bool pointsLeft;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (pointsLeft) {
-      canvas.translate(size.width, 0);
-      canvas.scale(-1, 1);
-    }
-    final tail = Path()
-      ..moveTo(0, 0)
-      ..quadraticBezierTo(6.5, 1, 7, 5.5)
-      ..quadraticBezierTo(8, 8.5, 11.5, 9.5)
-      ..quadraticBezierTo(12, 11, 10, 11)
-      ..quadraticBezierTo(5, 10.5, 0, 7)
-      ..close();
-    canvas.drawPath(tail, Paint()..color = color);
-  }
-
-  @override
-  bool shouldRepaint(_BubbleTail oldDelegate) =>
-      color != oldDelegate.color || pointsLeft != oldDelegate.pointsLeft;
 }
 
 TextStyle? chatMessageStyle(BuildContext context, bool own) {
@@ -922,7 +1022,11 @@ class ChatQuote extends StatelessWidget {
           ? Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(icon, size: 16, color: theme.colorScheme.onSurfaceVariant),
+                Icon(
+                  icon,
+                  size: compassActionIconSize,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
                 const SizedBox(width: 8),
                 Flexible(child: quoteText),
                 ?trailing,
@@ -942,7 +1046,7 @@ Widget chatComposerContext({
   final close = IconButton(
     tooltip: editing ? 'Cancel edit' : 'Cancel reply',
     onPressed: onClose,
-    icon: const Icon(CupertinoIcons.xmark_circle, size: 19),
+    icon: const Icon(CupertinoIcons.xmark_circle, size: compassActionIconSize),
   );
   if (!usesMacChatLayout) {
     return Row(
@@ -1086,7 +1190,7 @@ Future<void> showChatActions(
           height: 42,
           child: Row(
             children: [
-              Icon(action.icon, size: 18),
+              Icon(action.icon, size: compassActionIconSize),
               const SizedBox(width: 10),
               Flexible(child: Text(action.label)),
             ],

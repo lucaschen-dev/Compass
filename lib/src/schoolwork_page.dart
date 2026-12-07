@@ -91,10 +91,7 @@ class _AcademicsPageState extends State<AcademicsPage> {
     context,
     Scaffold(
       appBar: AppBar(title: const Text('Attendance')),
-      body: ContentColumn(
-        maxWidth: 580,
-        children: [_SchoolAttendance(repository: widget.repository)],
-      ),
+      body: _SchoolAttendance(repository: widget.repository),
     ),
   );
 
@@ -106,7 +103,12 @@ class _AcademicsPageState extends State<AcademicsPage> {
     final tomorrow = academicDay(DateTime(now.year, now.month, now.day + 1));
     return ContentColumn(
       maxWidth: 820,
-      padding: const EdgeInsets.fromLTRB(24, 26, 24, 86),
+      padding: EdgeInsets.fromLTRB(
+        24,
+        26,
+        24,
+        86 + MediaQuery.paddingOf(context).bottom,
+      ),
       children: [
         Text(
           'My school day',
@@ -446,7 +448,7 @@ class _SubmissionPageState extends State<_SubmissionPage> {
 
 String _assignmentDeadline(BuildContext context, SchoolAssignment task) {
   final deadline = task.explicitDeadline?.toLocal();
-  final day = _formatDueDate(
+  final day = _formatSchoolDate(
     context,
     deadline == null ? task.due : academicDay(deadline),
   );
