@@ -32,6 +32,9 @@ class SchoolChatRoom {
       SchoolChatRoom('campus:grade-$grade', 'Grade $grade'),
   ];
 
+  static SchoolChatRoom forClass(String classId, String title) =>
+      SchoolChatRoom('campus:class-$classId', title);
+
   static String? roomId(String conversationId) =>
       conversationId.startsWith('campus:')
       ? conversationId.substring('campus:'.length)

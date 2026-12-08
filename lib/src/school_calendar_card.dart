@@ -201,7 +201,9 @@ class _SchoolCalendarCardState extends State<SchoolCalendarCard> {
             Text(event.title, style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 20),
             Text(
-              event.allDay
+              event.assignment != null
+                  ? 'Assignment due'
+                  : event.allDay
                   ? 'All day'
                   : MaterialLocalizations.of(context)
                         .formatTimeOfDay(TimeOfDay.fromDateTime(event.start)),
@@ -345,7 +347,9 @@ class _SchoolCalendarCardState extends State<SchoolCalendarCard> {
                   SizedBox(
                     width: 58,
                     child: Text(
-                      e.allDay
+                      e.assignment != null
+                          ? 'Assignment due'
+                          : e.allDay
                           ? 'All day'
                           : MaterialLocalizations.of(
                               context,
@@ -431,7 +435,7 @@ class _SchoolCalendarCardState extends State<SchoolCalendarCard> {
       }
     }
     final l10n = MaterialLocalizations.of(context);
-    final allDay = _events
+    final slots = _events
         .where((e) => e.allDay && days.any(e.occursOn))
         .toList();
     return Column(
@@ -479,70 +483,78 @@ class _SchoolCalendarCardState extends State<SchoolCalendarCard> {
               style: Theme.of(context).textTheme.titleLarge,
             ),
           ),
-        if (allDay.isNotEmpty) ...[
-          Text('All day', style: Theme.of(context).textTheme.bodySmall),
-          const SizedBox(height: 8),
-          if (!week)
-            for (final e in allDay.take(_all ? allDay.length : 3))
-              Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: InkWell(
-                  onTap: () => _details(e),
-                  child: Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).colorScheme.primaryContainer,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      e.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
+        for (final (label, allDay) in [
+          (
+            'Assignments due',
+            slots.where((event) => event.assignment != null).toList(),
+          ),
+          (
+            'All day',
+            slots.where((event) => event.assignment == null).toList(),
+          ),
+        ])
+          if (allDay.isNotEmpty) ...[
+            Text(label, style: Theme.of(context).textTheme.bodySmall),
+            const SizedBox(height: 8),
+            if (!week)
+              for (final e in allDay.take(_all ? allDay.length : 3))
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: InkWell(
+                    onTap: () => _details(e),
+                    child: Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).colorScheme.primaryContainer,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        e.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                   ),
                 ),
-              ),
-          if (week)
-            Padding(
-              padding: const EdgeInsets.only(left: 43, bottom: 8),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (final d in days)
-                    Expanded(
-                      child: InkWell(
-                        onTap: () => setState(() {
-                          _selected = d;
-                          _view = CalendarView.day;
-                        }),
-                        child: Container(
-                          margin: const EdgeInsets.symmetric(horizontal: 2),
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          decoration: BoxDecoration(
-                            color: Theme.of(context)
-                                .colorScheme
-                                .primaryContainer,
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            '${calendarEventsOn(allDay, d).length}',
-                            textAlign: TextAlign.center,
+            if (week)
+              Padding(
+                padding: const EdgeInsets.only(left: 43, bottom: 8),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final d in days)
+                      Expanded(
+                        child: InkWell(
+                          onTap: () => setState(() {
+                            _selected = d;
+                            _view = CalendarView.day;
+                          }),
+                          child: Container(
+                            margin: const EdgeInsets.symmetric(horizontal: 2),
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            decoration: BoxDecoration(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .primaryContainer,
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              '${calendarEventsOn(allDay, d).length}',
+                              textAlign: TextAlign.center,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          if (!week && allDay.length > 3)
-            TextButton(
-              onPressed: () => setState(() => _all = !_all),
-              child: Text(
-                _all ? 'Show less' : 'Show ${allDay.length} all-day events',
+            if (!week && allDay.length > 3)
+              TextButton(
+                onPressed: () => setState(() => _all = !_all),
+                child: Text(_all ? 'Show less' : 'Show all ${allDay.length}'),
               ),
-            ),
-          const SizedBox(height: 12),
-        ],
+            const SizedBox(height: 12),
+          ],
         SizedBox(
           height: (lastHour - firstHour) * 44.0 + 16,
           child: LayoutBuilder(

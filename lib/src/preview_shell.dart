@@ -18,6 +18,8 @@ import 'culture_page.dart';
 import 'data/school_post_categories.dart';
 import 'data/school_post_review.dart';
 import 'data/schoolwork.dart';
+import 'data/friend_repository.dart';
+import 'data/school_chat_unread.dart';
 import 'data/school_chat_repository.dart';
 import 'demo_chat_page.dart';
 import 'live_calendar_service.dart';
@@ -111,6 +113,11 @@ class _PreviewShellState extends State<PreviewShell>
     'compass.demo.postReview.${widget.school.id}.${widget.accountEmail}',
   );
   StreamSubscription<List<SchoolPostCategory>>? _categoryUpdates;
+  final _officialRooms = ValueNotifier<List<SchoolChatRoom>>(const []);
+  StreamSubscription<List<SchoolChatRoom>>? _officialRoomUpdates, _roomUpdates;
+  StreamSubscription<List<SchoolFriendRequest>>? _friendUpdates;
+  Set<String> _groupIds = {}, _directIds = {};
+  SchoolChatUnread? _unread;
   final _arrivalSurface = GlobalKey();
   final _chatAnchor = GlobalKey();
   Offset? _arrivalTarget;
@@ -127,6 +134,7 @@ class _PreviewShellState extends State<PreviewShell>
       if (!mounted) return;
       _remote = CompassScope.maybeOf(context);
       _remote?.notice.addListener(_onSyncNotice);
+      if (_remote case final remote?) _watchUnread(remote);
       _remote?.chatPush.listen(
         onMessage: (message) {
           if (mounted && !_chatOpen) {
@@ -150,6 +158,32 @@ class _PreviewShellState extends State<PreviewShell>
       _startArrival();
       _refreshSection(_selected);
     });
+  }
+
+  void _watchUnread(CompassRemote remote) {
+    _unread = SchoolChatUnread(
+      remote.chat,
+      remote.moderation,
+      widget.localPreferences,
+      widget.school.id,
+    );
+    _friendUpdates = remote.friends.watchRequests().listen((requests) {
+      _directIds = {
+        for (final request in requests)
+          if (request.status == FriendRequestStatus.accepted)
+            request.otherUid(remote.uid),
+      };
+      _unread?.watch({..._directIds, ..._groupIds});
+    }, onError: (Object _) {});
+    _officialRoomUpdates = remote.watchOfficialChatRooms().listen((rooms) {
+      _officialRooms.value = rooms;
+      unawaited(_roomUpdates?.cancel());
+      _roomUpdates = remote.groups.watchRooms(rooms).listen((rooms) {
+        _groupIds = rooms.map((room) => room.id).toSet();
+        _unread?.watch({..._directIds, ..._groupIds});
+      }, onError: (Object _) {});
+    });
+    setState(() {});
   }
 
   SchoolPostCategories? _categoryRepository(CompassRemote? remote) =>
@@ -177,6 +211,11 @@ class _PreviewShellState extends State<PreviewShell>
   void dispose() {
     _remote?.notice.removeListener(_onSyncNotice);
     unawaited(_categoryUpdates?.cancel());
+    unawaited(_officialRoomUpdates?.cancel());
+    unawaited(_roomUpdates?.cancel());
+    unawaited(_friendUpdates?.cancel());
+    _officialRooms.dispose();
+    _unread?.dispose();
     _demoPostCategories.dispose();
     if (!widget.school.isRegistered) _demoPostReview.dispose();
     _arrival.dispose();
@@ -228,6 +267,7 @@ class _PreviewShellState extends State<PreviewShell>
           peerId: uid,
           peerName: name,
           moderation: remote.moderation,
+          onRead: _unread?.markRead,
         ),
       );
     }
@@ -333,12 +373,13 @@ class _PreviewShellState extends State<PreviewShell>
             initialConversation: _lastConversation,
             onSelectConversation: rememberConversation,
           )
-        : StreamBuilder<int?>(
-            stream: remote.enrolledGrade,
-            builder: (context, grade) => SchoolChatPage(
+        : ValueListenableBuilder<List<SchoolChatRoom>>(
+            valueListenable: _officialRooms,
+            builder: (context, rooms, _) => SchoolChatPage(
               friends: remote.friends,
               chat: remote.chat,
-              rooms: SchoolChatRoom.forStudent(widget.school.name, grade.data),
+              rooms: rooms,
+              onRead: _unread?.markRead,
               groups: remote.groups,
               moderation: remote.moderation,
               localPreferences: widget.localPreferences,
@@ -463,7 +504,10 @@ class _PreviewShellState extends State<PreviewShell>
           repository: remote?.resources,
           onOpenGraduation: _openGraduation,
         ),
-        _Destination.academics => AcademicsPage(repository: schoolwork),
+        _Destination.academics => AcademicsPage(
+          repository: schoolwork,
+          calendar: widget.calendar,
+        ),
       };
       return LayoutBuilder(
         builder: (context, size) {
@@ -558,10 +602,29 @@ class _PreviewShellState extends State<PreviewShell>
                   elevation: 2,
                   shape: const CircleBorder(),
                   child: ExcludeSemantics(
-                    child: SchoolMark.badge(
-                      key: const ValueKey('chat-school-mark'),
-                      school: widget.school,
-                      size: badgeSize,
+                    child: ListenableBuilder(
+                      listenable: Listenable.merge([_unread]),
+                      builder: (context, _) {
+                        final unread =
+                            _unread?.value ??
+                            widget.community.threads.any(
+                              (thread) =>
+                                  !thread.archived &&
+                                  !thread.left &&
+                                  thread.unread > 0,
+                            );
+                        return Badge(
+                          key: const ValueKey('chat-unread-badge'),
+                          isLabelVisible: unread,
+                          smallSize: 12,
+                          backgroundColor: const Color(0xFFE53935),
+                          child: SchoolMark.badge(
+                            key: const ValueKey('chat-school-mark'),
+                            school: widget.school,
+                            size: badgeSize,
+                          ),
+                        );
+                      },
                     ),
                   ),
                 ),

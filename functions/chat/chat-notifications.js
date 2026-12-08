@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getMessaging } from 'firebase-admin/messaging';
 import { onDocumentCreated } from 'firebase-functions/v2/firestore';
+import { warn } from 'firebase-functions/logger';
 
 const messages = 'schools/{schoolId}';
 const options = { region: 'us-central1', maxInstances: 5, timeoutSeconds: 120 };
@@ -20,9 +21,13 @@ async function deliver(event, group) {
   const { schoolId } = event.params;
   const db = getFirestore();
   const groupId = group ? snapshot.ref.parent.parent.id : null;
+  const classId = /^class-([A-Za-z0-9_:-]{1,128})$/.exec(groupId ?? '')?.[1];
   const builtIn = groupId === 'school' || /^grade-(9|10|11|12)$/.test(groupId ?? '');
-  const thread = builtIn ? null : (await snapshot.ref.parent.parent.get()).data();
-  const members = thread?.participants;
+  const thread = builtIn || classId ? null : (await snapshot.ref.parent.parent.get()).data();
+  const members = classId
+    ? (await db.collection(`schools/${schoolId}/classSections/${classId}/members`)
+      .where('role', 'in', ['student', 'teacher']).get()).docs.map((doc) => doc.id)
+    : thread?.participants;
   if (!builtIn && (!Array.isArray(members) || !members.includes(message.senderId) ||
       (!group && thread.status !== 'accepted'))) return;
   const users = db.collection('users');
@@ -70,6 +75,13 @@ async function deliver(event, group) {
       android: { notification: { tag: collapseId } },
       webpush: { notification: { tag: collapseId } },
     })));
+    const failures = new Map();
+    for (const response of result.responses) {
+      if (response.success) continue;
+      const code = response.error?.code ?? 'unknown';
+      failures.set(code, (failures.get(code) ?? 0) + 1);
+    }
+    if (failures.size) warn('Chat push delivery failed', { failures: Object.fromEntries(failures) });
     await Promise.all(result.responses.map((response, index) => {
       if (!['messaging/registration-token-not-registered', 'messaging/invalid-registration-token'].includes(response.error?.code)) return null;
       const { device } = batch[index][1];

@@ -48,3 +48,5 @@ export const notifySchoolReview = onDocumentCreated(
     });
   },
 );
+
+export { assignPostPriority } from './post-priority.js';

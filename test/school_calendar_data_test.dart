@@ -4,6 +4,37 @@ import 'package:flutter_test/flutter_test.dart';
 import 'fixtures/calendar_fixtures.dart';
 
 void main() {
+  test('Podium assignment range becomes one due day with a class name', () {
+    final calendar = ImportedSchoolCalendar.parse('''
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//WhippleHill Communications//Podium//EN
+BEGIN:VEVENT
+UID:assignment
+DTSTAMP:20261201T000000Z
+DTSTART;VALUE=DATE:20261201
+DTEND;VALUE=DATE:20261206
+SUMMARY:Physics - B: Lab report&#160;
+END:VEVENT
+BEGIN:VEVENT
+UID:holiday
+DTSTAMP:20261201T000000Z
+DTSTART;VALUE=DATE:20261201
+DTEND;VALUE=DATE:20261203
+SUMMARY:School holiday
+END:VEVENT
+END:VCALENDAR
+''');
+    final assignment = calendar.assignments.single;
+    expect(assignment.title, 'Lab report');
+    expect(assignment.course, 'Physics - B');
+    expect(assignment.due, DateTime(2026, 12, 5));
+    final event = calendar.events.last;
+    expect(event.occursOn(DateTime(2026, 12, 2)), isFalse);
+    expect(event.occursOn(DateTime(2026, 12, 5)), isTrue);
+    expect(calendar.events.first.occursOn(DateTime(2026, 12, 2)), isTrue);
+  });
+
   test('all-day dates are civil dates and DTEND is exclusive', () {
     final calendar = ImportedSchoolCalendar.parse(
       calendarFixture(allDayEventFixture('Campus break', end: '20261110')),

@@ -592,6 +592,21 @@ test('schoolwork enforces enrollment, guardian scope and revision-specific grade
   await assertSucceeds(getDocs(collection(section(teacher), 'members')));
   await assertFails(getDoc(section(outsider)));
 
+  const classChat = (db) => doc(db, 'schools', schoolId, 'groupChats', 'class-' + classId);
+  const classMessage = (db) => doc(classChat(db), 'messages', 'member-one:AbCdEfGhIjKlMnOpQrSt');
+  await assertSucceeds(setDoc(classChat(office), {name: 'Science', updatedAt: serverTimestamp()}));
+  await assertSucceeds(getDoc(classChat(student)));
+  await assertFails(getDoc(classChat(guardian)));
+  await assertFails(getDoc(classChat(outsider)));
+  await assertSucceeds(setDoc(classMessage(student), {
+    senderId: 'member-one', senderName: 'member-one', text: 'See you in class',
+    createdAt: serverTimestamp(),
+  }));
+  await assertSucceeds(getDoc(classMessage(peer)));
+  await assertSucceeds(getDoc(classMessage(teacher)));
+  await assertFails(getDoc(classMessage(guardian)));
+
+
   const topic = (db) => doc(section(db), 'materials', 'habitats');
   const content = {kind: 'topic', title: 'Campus habitats', text: 'Field notes',
     link: '', updatedAt: serverTimestamp()};

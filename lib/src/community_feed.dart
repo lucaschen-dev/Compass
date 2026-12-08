@@ -12,6 +12,7 @@ import 'community_models.dart';
 import 'data/school_moderation.dart';
 import 'data/school_post_review.dart';
 import 'moderation/text_moderation.dart';
+import 'moderation/post_priority.dart';
 import 'school_moderation_ui.dart';
 
 class CommunityFeed extends StatefulWidget {
@@ -754,7 +755,6 @@ class _PostComposerState extends State<_PostComposer> {
   PostCategory get _category =>
       _photoPost ? PostCategory.gallery : PostCategory.other;
   String get _subtag => _photoPost ? 'Campus' : '';
-  late String _priority = _initialDraft['priority'] as String? ?? 'Normal';
   late String? _asked = _initialDraft['asked'] as String?;
   late String? _postId = _initialDraft['postId'] as String?;
   late bool _anonymous = _initialDraft['anonymous'] == true;
@@ -825,7 +825,6 @@ class _PostComposerState extends State<_PostComposer> {
       'category': _category.name,
       'categoryId': _categoryId,
       'subtag': _subtag,
-      'priority': _priority,
       'asked': _asked,
       'anonymous': _anonymous,
       'photos': List<String>.of(_photos),
@@ -906,7 +905,9 @@ class _PostComposerState extends State<_PostComposer> {
       subtag: _subtag,
       at: DateTime.now(),
       anonymous: _anonymous,
-      priority: _category == PostCategory.gallery ? 'Normal' : _priority,
+      priority: widget.c.school.isRegistered || _photoPost
+          ? 'Normal'
+          : postPriority(title, body),
       askedPerson: _photoPost ? null : _asked,
       photos: _photoPost ? List.of(_photos) : const [],
       sharedGalleryMedia: submit != null,
@@ -1160,19 +1161,6 @@ class _PostComposerState extends State<_PostComposer> {
                             ? 'Photos are saved on this device.'
                             : 'Photos will appear at ${shortSchoolName(widget.c.school)} after review. Only submit photos you have permission to share.',
                         style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ] else ...[
-                      const SizedBox(height: 12),
-                      DropdownButtonFormField<String>(
-                        initialValue: _priority,
-                        decoration: _optionDecoration('Priority'),
-                        items: [
-                          for (final p in ['Normal', 'Important', 'Urgent'])
-                            DropdownMenuItem(value: p, child: Text(p)),
-                        ],
-                        onChanged: _busy
-                            ? null
-                            : (v) => setState(() => _priority = v!),
                       ),
                     ],
                     if (!_photoPost &&

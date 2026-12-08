@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'app_ui.dart';
 import 'data/school_resources.dart';
 import 'data/schoolwork.dart';
+import 'school_calendar_data.dart';
 
 part 'schoolwork_attendance.dart';
 part 'schoolwork_class.dart';
@@ -18,9 +19,10 @@ part 'schoolwork_report_cards.dart';
 part 'schoolwork_gradebook.dart';
 
 class AcademicsPage extends StatefulWidget {
-  const AcademicsPage({super.key, required this.repository});
+  const AcademicsPage({super.key, required this.repository, this.calendar});
 
   final SchoolworkRepository? repository;
+  final ImportedSchoolCalendar? calendar;
 
   @override
   State<AcademicsPage> createState() => _AcademicsPageState();
@@ -83,7 +85,14 @@ class _AcademicsPageState extends State<AcademicsPage> {
     context,
     Scaffold(
       appBar: AppBar(title: const Text('Assignments')),
-      body: ContentColumn(children: [_AssignmentCenter(courses: _courses)]),
+      body: ContentColumn(
+        children: [
+          _AssignmentCenter(
+            courses: _courses,
+            imported: widget.calendar?.assignments ?? const [],
+          ),
+        ],
+      ),
     ),
   );
 
@@ -110,15 +119,18 @@ class _AcademicsPageState extends State<AcademicsPage> {
           future: _schedule,
           builder: (context, snapshot) {
             final assignments = snapshot.data;
-            final dueToday = assignments
-                ?.where((item) => item.task.due == today)
-                .length;
-            final dueTomorrow = assignments
-                ?.where((item) => item.task.due == tomorrow)
-                .length;
+            final imported =
+                widget.calendar?.assignments ?? const <CalendarAssignment>[];
+            final dueDates = [
+              for (final item in assignments ?? const <_ScheduledAssignment>[])
+                item.task.due,
+              for (final item in imported) academicDay(item.due),
+            ];
+            final dueToday = dueDates.where((due) => due == today).length;
+            final dueTomorrow = dueDates.where((due) => due == tomorrow).length;
             return _StudentSchoolRow(
               title: 'Assignments',
-              subtitle: assignments == null
+              subtitle: assignments == null && imported.isEmpty
                   ? null
                   : '$dueToday due today · $dueTomorrow due tomorrow',
               icon: CupertinoIcons.doc_text,

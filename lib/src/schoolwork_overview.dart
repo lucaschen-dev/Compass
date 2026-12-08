@@ -202,9 +202,10 @@ class _SummaryCard extends StatelessWidget {
 }
 
 class _AssignmentCenter extends StatefulWidget {
-  const _AssignmentCenter({required this.courses});
+  const _AssignmentCenter({required this.courses, required this.imported});
 
   final Future<List<_ClassAccess>> courses;
+  final Iterable<CalendarAssignment> imported;
 
   @override
   State<_AssignmentCenter> createState() => _AssignmentCenterState();
@@ -212,6 +213,7 @@ class _AssignmentCenter extends StatefulWidget {
 
 class _AssignmentCenterState extends State<_AssignmentCenter> {
   String _query = '';
+  bool _byClass = false;
   late var _assignments = _fetch();
 
   Future<List<({_ScheduledAssignment item, _AssignmentState progress})>>
@@ -240,38 +242,109 @@ class _AssignmentCenterState extends State<_AssignmentCenter> {
           onChanged: (query) =>
               setState(() => _query = query.trim().toLowerCase()),
         ),
+        const SizedBox(height: 12),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: false, label: Text('Due date')),
+              ButtonSegment(value: true, label: Text('Class')),
+            ],
+            selected: {_byClass},
+            onSelectionChanged: (selection) =>
+                setState(() => _byClass = selection.single),
+          ),
+        ),
         const SizedBox(height: 18),
         _SchoolworkLoad(
           future: _assignments,
           onRetry: () => setState(() => _assignments = _fetch()),
           loading: const Text('Loading assignments…'),
           builder: (items) {
-            final groups = <_DueGroup, List<Widget>>{};
-            for (final record in items) {
-              final item = record.item;
-              if (!'${item.task.title} ${item.course.section.title}'
-                  .toLowerCase()
-                  .contains(_query)) {
+            final records =
+                <
+                    ({
+                      String title,
+                      String course,
+                      String due,
+                      _AssignmentState? progress,
+                      VoidCallback open,
+                    })
+                  >[
+                    for (final record in items)
+                      (
+                        title: record.item.task.title,
+                        course: record.item.course.section.title,
+                        due: record.item.task.due,
+                        progress: record.progress,
+                        open: () async {
+                          await record.item.course.openAssignment(
+                            context,
+                            record.item.task,
+                          );
+                          if (mounted) setState(() => _assignments = _fetch());
+                        },
+                      ),
+                    for (final item in widget.imported)
+                      (
+                        title: item.title,
+                        course: item.course,
+                        due: academicDay(item.due),
+                        progress: null,
+                        open: () => _open(
+                          context,
+                          Scaffold(
+                            appBar: AppBar(title: const Text('Assignment')),
+                            body: CampusPageColumn(
+                              title: item.title,
+                              children: [
+                                Text(item.course),
+                                const SizedBox(height: 8),
+                                Text(
+                                  'Due ${_formatSchoolDate(context, academicDay(item.due))}',
+                                ),
+                                if (item.description.isNotEmpty) ...[
+                                  const SizedBox(height: 16),
+                                  Text(item.description),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                  ]
+                  ..sort((a, b) {
+                    final dates = a.due.compareTo(b.due);
+                    return dates == 0 ? a.title.compareTo(b.title) : dates;
+                  });
+            final groups = <String, List<Widget>>{};
+            final now = DateTime.now();
+            for (final record in records) {
+              if (!'${record.title} ${record.course}'.toLowerCase().contains(
+                _query,
+              )) {
                 continue;
               }
-              final group = _DueGroup.from(
-                item.task.due,
-                DateTime.now(),
-                state: record.progress,
-              );
+              final group = _byClass
+                  ? record.course
+                  : _DueGroup.from(
+                      record.due,
+                      now,
+                      state: record.progress,
+                    ).label;
               (groups[group] ??= []).add(
                 _AssignmentRow(
-                  title: item.task.title,
+                  title: record.title,
                   subtitle:
-                      '${item.course.section.title} · ${_formatSchoolDate(context, item.task.due)}',
-                  status: record.progress.label,
-                  onOpen: () async {
-                    await item.course.openAssignment(context, item.task);
-                    if (mounted) setState(() => _assignments = _fetch());
-                  },
+                      '${record.course} · ${_formatSchoolDate(context, record.due)}',
+                  status: record.progress?.label,
+                  onOpen: record.open,
                 ),
               );
             }
+            final headings = _byClass
+                ? (groups.keys.toList()..sort())
+                : _DueGroup.values.map((group) => group.label);
             if (groups.isEmpty) {
               return Text(
                 _query.isEmpty
@@ -282,9 +355,9 @@ class _AssignmentCenterState extends State<_AssignmentCenter> {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (final group in _DueGroup.values)
+                for (final group in headings)
                   if (groups[group] case final rows?) ...[
-                    Text(group.label, style: theme.textTheme.titleMedium),
+                    Text(group, style: theme.textTheme.titleMedium),
                     const SizedBox(height: 8),
                     _AcademicPanel(child: Column(children: rows)),
                     const SizedBox(height: 18),

@@ -22,6 +22,7 @@ class SchoolCalendarEvent {
     required this.end,
     this.allDay = false,
     this.location = '',
+    this.assignment,
   });
 
   final String id;
@@ -32,6 +33,7 @@ class SchoolCalendarEvent {
   final DateTime end;
   final bool allDay;
   final String location;
+  final CalendarAssignment? assignment;
 
   bool occursOn(DateTime day) {
     final from = DateTime(day.year, day.month, day.day);
@@ -41,6 +43,13 @@ class SchoolCalendarEvent {
     }
     return start.isBefore(until) && end.isAfter(from);
   }
+}
+
+class CalendarAssignment {
+  const CalendarAssignment(this.course, this.title, this.due, this.description);
+
+  final String course, title, description;
+  final DateTime due;
 }
 
 class ImportedSchoolCalendar {
@@ -57,6 +66,8 @@ class ImportedSchoolCalendar {
       ImportedSchoolCalendar._(ics, importedAt, events, url);
   final DateTime importedAt;
   final List<SchoolCalendarEvent> events;
+  Iterable<CalendarAssignment> get assignments =>
+      events.map((event) => event.assignment).whereType<CalendarAssignment>();
 
   factory ImportedSchoolCalendar.parse(String text, {DateTime? importedAt}) {
     if (utf8.encode(text).length > maxCalendarBytes) {
@@ -80,6 +91,9 @@ class ImportedSchoolCalendar {
       if (component is! VCalendar) {
         throw const CalendarImportException('Choose an iCalendar (.ics) file.');
       }
+      final blackbaud =
+          component.getProperty('PRODID')?.textValue ==
+          '-//WhippleHill Communications//Podium//EN';
       final entries = component.children.whereType<VEvent>().toList();
       if (entries.length > 2000) {
         throw const CalendarImportException(
@@ -98,8 +112,6 @@ class ImportedSchoolCalendar {
       for (final entry in latest.entries) {
         final event = entry.value;
         if (event.status == EventStatus.cancelled) continue;
-        // The supplied school feed has expanded, all-day VEVENTs. Timezone
-        // RRULEs live under VTIMEZONE and are deliberately not treated as events.
         // Reject unsupported event recurrence instead of showing false dates.
         if ([
           'RRULE',
@@ -150,14 +162,30 @@ class ImportedSchoolCalendar {
         // text. Decode them for display; Text widgets never render HTML markup.
         final title = _displayText(event, 'SUMMARY');
         final location = _displayText(event, 'LOCATION');
+        final assignment = blackbaud
+            ? _blackbaudAssignment(
+                title,
+                allDay ? DateTime(end.year, end.month, end.day - 1) : end,
+                _displayText(event, 'DESCRIPTION'),
+              )
+            : null;
+        final visibleStart = assignment?.due ?? start;
+        final visibleEnd = assignment != null && allDay
+            ? DateTime(
+                visibleStart.year,
+                visibleStart.month,
+                visibleStart.day + 1,
+              )
+            : end;
         events.add(
           SchoolCalendarEvent(
             id: entry.key,
             title: title?.trim().isNotEmpty == true
                 ? title!.trim()
                 : 'Untitled event',
-            start: start,
-            end: end,
+            start: visibleStart,
+            end: visibleEnd,
+            assignment: assignment,
             allDay: allDay,
             location: location ?? '',
           ),
@@ -198,6 +226,26 @@ class ImportedSchoolCalendar {
       return null;
     }
   }
+}
+
+final _blackbaudSection = RegExp(
+  r'^(.+ - [A-Z0-9]{1,4}(?: \([A-Z0-9]{1,4}\))?):\s+(.+)$',
+);
+
+CalendarAssignment? _blackbaudAssignment(
+  String? summary,
+  DateTime due,
+  String? description,
+) {
+  final match = _blackbaudSection.firstMatch(summary?.trim() ?? '');
+  return match == null
+      ? null
+      : CalendarAssignment(
+          match[1]!.trim(),
+          match[2]!.trim(),
+          due,
+          description?.trim() ?? '',
+        );
 }
 
 final _unescape = HtmlUnescape();

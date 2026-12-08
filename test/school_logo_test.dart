@@ -61,6 +61,36 @@ void main() {
     );
   }
 
+  test('clears a color plate inside transparent corners', () async {
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+    canvas.drawCircle(
+      const ui.Offset(28, 28),
+      26,
+      ui.Paint()..color = const ui.Color(0xffc90000),
+    );
+    canvas.drawRect(
+      const ui.Rect.fromLTWH(20, 20, 16, 16),
+      ui.Paint()..color = const ui.Color(0xffffffff),
+    );
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(56, 56);
+    final source = (await image.toByteData(format: ui.ImageByteFormat.png))!;
+    final output = await prepareSchoolLogo(source.buffer.asUint8List());
+    final codec = await ui.instantiateImageCodec(output);
+    final rendered = (await codec.getNextFrame()).image;
+    try {
+      final rgba = (await rendered.toByteData())!;
+      expect(rgba.getUint8((28 * 56 + 8) * 4 + 3), 0);
+      expect(rgba.getUint8((28 * 56 + 28) * 4 + 3), 255);
+    } finally {
+      codec.dispose();
+      rendered.dispose();
+      image.dispose();
+      picture.dispose();
+    }
+  });
+
   test('rejects a rectangular logo and a file over the upload limit', () async {
     await expectLater(
       prepareSchoolLogo(await _logo(60, 56, transparent: false)),

@@ -29,6 +29,7 @@ class SchoolChatPage extends StatefulWidget {
     this.onClose,
     this.initialConversation,
     this.onSelectConversation,
+    this.onRead,
     this.rooms = const [],
     this.groups,
   });
@@ -41,6 +42,7 @@ class SchoolChatPage extends StatefulWidget {
   final VoidCallback? onClose;
   final String? initialConversation;
   final ValueChanged<String>? onSelectConversation;
+  final void Function(String, SchoolChatMessage)? onRead;
   final List<SchoolChatRoom> rooms;
   final SchoolChatGroups? groups;
 
@@ -176,6 +178,7 @@ class _SchoolChatPageState extends State<SchoolChatPage> {
         peerId: id,
         peerName: name,
         moderation: widget.moderation,
+        onRead: widget.onRead,
       );
     }
     widget.onSelectConversation?.call(id);
@@ -256,6 +259,7 @@ class _SchoolChatPageState extends State<SchoolChatPage> {
                   peerName: selected.name,
                   moderation: widget.moderation,
                   embedded: true,
+                  onRead: widget.onRead,
                 ),
           inbox: (context, split) {
             if (split) _selection = selected?.id;
@@ -420,6 +424,7 @@ Future<void> openSchoolConversation(
   required String peerId,
   required String peerName,
   SchoolModeration? moderation,
+  void Function(String, SchoolChatMessage)? onRead,
 }) => Navigator.of(context).push<void>(
   chatRoute(
     (_) => _SchoolConversationPage(
@@ -427,6 +432,7 @@ Future<void> openSchoolConversation(
       peerId: peerId,
       peerName: peerName,
       moderation: moderation,
+      onRead: onRead,
     ),
   ),
 );
@@ -439,12 +445,14 @@ class _SchoolConversationPage extends StatefulWidget {
     required this.peerName,
     this.moderation,
     this.embedded = false,
+    this.onRead,
   });
 
   final SchoolChatRepository chat;
   final String peerId, peerName;
   final SchoolModeration? moderation;
   final bool embedded;
+  final void Function(String, SchoolChatMessage)? onRead;
 
   @override
   State<_SchoolConversationPage> createState() =>
@@ -917,6 +925,17 @@ class _SchoolConversationPageState extends State<_SchoolConversationPage> {
                 final latest = snapshot.data;
                 if (latest == null) {
                   return const Center(child: CircularProgressIndicator());
+                }
+                if (widget.onRead case final markRead?) {
+                  final newest = latest.lastOrNull;
+                  if (newest != null) {
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted &&
+                          ModalRoute.of(context)?.isCurrent == true) {
+                        markRead(widget.peerId, newest);
+                      }
+                    });
+                  }
                 }
                 final byId = {
                   ..._history,

@@ -7,6 +7,7 @@ import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 
 import 'compass_backdrop.dart';
+import 'school_logo.dart';
 import 'school_demo.dart';
 
 String shortSchoolName(DemoSchool school) => school.isRegistered
@@ -108,10 +109,18 @@ class SchoolMark extends StatelessWidget {
     final radius = BorderRadius.circular(size * .3);
     final artwork = logo == null
         ? glyph
-        : Image.memory(
-            logo,
-            fit: BoxFit.contain,
-            errorBuilder: (_, _, _) => glyph,
+        : FutureBuilder<Uint8List>(
+            future: schoolLogoArtwork(logo),
+            builder: (context, snapshot) {
+              final bytes = snapshot.data;
+              return bytes == null
+                  ? glyph
+                  : Image.memory(
+                      bytes,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, _, _) => glyph,
+                    );
+            },
           );
     return Semantics(
       label: '${school.name} logo',

@@ -68,6 +68,12 @@ Future<Uint8List?> pickSchoolLogoFile() async {
   return prepareSchoolLogo(await file.readAsBytes());
 }
 
+final _schoolLogoArtwork = Expando<Future<Uint8List>>();
+
+Future<Uint8List> schoolLogoArtwork(Uint8List source) =>
+    _schoolLogoArtwork[source] ??= prepareSchoolLogo(source)
+        .catchError((Object _) => source);
+
 Future<Uint8List> prepareSchoolLogo(Uint8List source) async {
   if (source.length > schoolLogoSourceMaxBytes) {
     throw const SchoolRegistrationException(
@@ -127,18 +133,13 @@ void _clearLogoBackground(Uint8List pixels, int edge) {
       i * edge + edge - 1,
     ],
   };
-  // Preserve the mask supplied by logos that already have transparent edges.
-  if (perimeter.any((i) => pixels[i * 4 + 3] == 0)) {
-    for (var alpha = 3; alpha < pixels.length; alpha += 4) {
-      if (pixels[alpha] > 0) return;
-    }
-    throw const SchoolRegistrationException(
-      'Choose an image with a visible logo.',
-    );
-  }
-
+  final hasTransparentEdge = perimeter.any((i) => pixels[i * 4 + 3] == 0);
+  final samples = hasTransparentEdge
+      ? Iterable<int>.generate(edge * edge)
+            .where((i) => pixels[i * 4 + 3] >= 240)
+      : perimeter;
   final clusters = <int, List<int>>{};
-  for (final pixel in perimeter) {
+  for (final pixel in samples) {
     final offset = pixel * 4;
     final r = pixels[offset], g = pixels[offset + 1], b = pixels[offset + 2];
     final shade = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
@@ -148,6 +149,11 @@ void _clearLogoBackground(Uint8List pixels, int edge) {
     sample[2] += g;
     sample[3] += b;
   }
+  if (clusters.isEmpty) {
+    throw const SchoolRegistrationException(
+      'Choose an image with a visible logo.',
+    );
+  }
   final sample = clusters.values.reduce((a, b) => a[0] >= b[0] ? a : b);
   final red = sample[1] ~/ sample[0];
   final green = sample[2] ~/ sample[0];
@@ -155,14 +161,61 @@ void _clearLogoBackground(Uint8List pixels, int edge) {
   final queue = Int32List(edge * edge);
   var length = 0;
 
+  bool matchesBackground(int offset) =>
+      (pixels[offset] - red).abs() <= 30 &&
+      (pixels[offset + 1] - green).abs() <= 30 &&
+      (pixels[offset + 2] - blue).abs() <= 30;
+
+  if (hasTransparentEdge) {
+    // A pre-cut logo can still have a solid plate inside its transparent
+    // margins. Require a dominant, contrasting plate before removing it.
+    var backing = 0;
+    var foreground = 0;
+    for (var offset = 0; offset < pixels.length; offset += 4) {
+      if (pixels[offset + 3] < 240) continue;
+      if (matchesBackground(offset)) {
+        backing++;
+      } else {
+        foreground++;
+      }
+    }
+    if (backing < edge * edge * .42 ||
+        foreground < backing * .035 ||
+        foreground > backing * .45) {
+      return;
+    }
+    // Remove the antialiased rim of the original plate before clearing
+    // its interior. At this point the lettering still has its original edges.
+    final rim = <int>[];
+    final depth = (edge / 160).ceil();
+    for (var y = 0; y < edge; y++) {
+      for (var x = 0; x < edge; x++) {
+        final i = y * edge + x;
+        if (pixels[i * 4 + 3] == 0) continue;
+        if (x < depth ||
+            x >= edge - depth ||
+            y < depth ||
+            y >= edge - depth ||
+            pixels[(i - depth) * 4 + 3] < 240 ||
+            pixels[(i + depth) * 4 + 3] < 240 ||
+            pixels[(i - depth * edge) * 4 + 3] < 240 ||
+            pixels[(i + depth * edge) * 4 + 3] < 240) {
+          rim.add(i);
+        }
+      }
+    }
+    for (final i in rim) {
+      pixels.fillRange(i * 4, i * 4 + 4, 0);
+    }
+    for (var offset = 0; offset < pixels.length; offset += 4) {
+      if (matchesBackground(offset)) pixels.fillRange(offset, offset + 4, 0);
+    }
+    return;
+  }
+
   void clearIfBackground(int index) {
     final offset = index * 4;
-    if (pixels[offset + 3] == 0) return;
-    final deltaR = (pixels[offset] - red).abs();
-    final deltaG = (pixels[offset + 1] - green).abs();
-    final deltaB = (pixels[offset + 2] - blue).abs();
-    // Allow small color differences introduced by JPEG compression.
-    if (deltaR > 30 || deltaG > 30 || deltaB > 30) return;
+    if (pixels[offset + 3] == 0 || !matchesBackground(offset)) return;
     pixels.fillRange(offset, offset + 4, 0);
     queue[length++] = index;
   }

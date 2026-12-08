@@ -996,7 +996,7 @@ service cloud.firestore {
             && post.subtag is string && post.subtag.size() <= 80
             && post.anonymous is bool && authorNameOk(post)
             && (post.anonymous || 'authorName' in post)
-            && post.priority in ['Normal', 'Important', 'Urgent']
+            && post.priority == 'Normal'
             && (post.askedPerson == null || moderationUidOk(post.askedPerson))
             && post.likes == 0 && noNewPostPhotos(post)
             && postTextOk(post.title, 140) && post.title.trim().size() > 0
@@ -1101,6 +1101,7 @@ service cloud.firestore {
           || (belongsToSchool(schoolId) && publicPostOrOwner(resource.data));
         allow create: if (belongsToSchool(schoolId) && !requiresPostReview()
           && !exists(textSubmissionPath(postId)) && !exists(photoSubmissionPath(postId))
+          && request.resource.data.get('priority', 'Normal') == 'Normal'
           && publicPostAuthorOk(postId, request.resource.data, request.auth.uid)
           && noSecrets(request.resource.data)
           && activeAccount(request.auth.uid)
@@ -1112,6 +1113,7 @@ service cloud.firestore {
           || (isSchoolAdministrator(schoolId) && reviewedPostMatches(postId, request.resource.data));
         allow update: if belongsToSchool(schoolId)
           && postOwner(postId, resource.data) == request.auth.uid
+          && request.resource.data.get('priority', 'Normal') in ['Normal', resource.data.get('priority', 'Normal')]
           && publicPostAuthorOk(postId, request.resource.data, request.auth.uid)
           && noSecrets(request.resource.data)
           && activeAccount(request.auth.uid)
@@ -1205,7 +1207,18 @@ service cloud.firestore {
       }
 
       function officialRoom(roomId) {
-        return roomId in ['school', 'grade-9', 'grade-10', 'grade-11', 'grade-12'];
+        return roomId in ['school', 'grade-9', 'grade-10', 'grade-11', 'grade-12']
+          || classRoom(roomId);
+      }
+
+      function classRoom(roomId) {
+        return roomId.matches('^class-[A-Za-z0-9_:-]{1,128}$');
+      }
+
+      function classRoomMember(roomId) {
+        let classId = roomId.replace('^class-', '');
+        let member = get(classMemberPath(schoolId, classId, request.auth.uid)).data;
+        return member.role in ['student', 'teacher'];
       }
 
       function groupChatMember(roomId) {
@@ -1215,6 +1228,7 @@ service cloud.firestore {
             || (roomId == 'grade-10' && userData().grade == 10)
             || (roomId == 'grade-11' && userData().grade == 11)
             || (roomId == 'grade-12' && userData().grade == 12)
+            || (classRoom(roomId) && classRoomMember(roomId))
             || (roomId.matches('^custom-[A-Za-z0-9]{20}$')
               && request.auth.uid in get(/databases/$(database)/documents/schools/$(schoolId)/groupChats/$(roomId)).data.participants));
       }

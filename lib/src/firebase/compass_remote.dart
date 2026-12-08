@@ -101,6 +101,50 @@ class CompassRemote {
     canManage: resources.canManage,
   );
 
+  Stream<List<SchoolChatRoom>> watchOfficialChatRooms() => Stream.multi((
+    controller,
+  ) {
+    int? grade;
+    var classes = const <SchoolChatRoom>[];
+    void publish() => controller.add([
+      ...SchoolChatRoom.forStudent(school.name, grade),
+      ...classes,
+    ]);
+    publish();
+    final grades = enrolledGrade.listen((value) {
+      grade = value;
+      publish();
+    }, onError: (Object _) {});
+    final roster = schoolwork
+        .watchClassAccess()
+        .asyncMap((_) async {
+          final sections = await schoolwork.classes(office: false);
+          final memberships = await Future.wait([
+            for (final section in sections) schoolwork.membership(section.id),
+          ]);
+          return [
+            for (final (index, section) in sections.indexed)
+              if (memberships[index]?.role == ClassRole.student ||
+                  memberships[index]?.role == ClassRole.teacher)
+                SchoolChatRoom.forClass(section.id, section.title),
+          ];
+        })
+        .listen(
+          (rooms) {
+            classes = rooms;
+            publish();
+          },
+          onError: (Object _) {
+            classes = [];
+            publish();
+          },
+        );
+    controller.onCancel = () async {
+      await grades.cancel();
+      await roster.cancel();
+    };
+  });
+
   CommunityController? controller;
   String? _baseline;
   String? _latest;
