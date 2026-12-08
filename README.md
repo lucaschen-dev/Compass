@@ -46,7 +46,7 @@ See [Moderation](docs/moderation.md) for handling reports and photo submissions.
 
 Students enable alerts in **Settings → Message notifications**. Muted conversations stay in Chat without sending alerts. Notifications use a generic preview and an account-scoped Firebase installation registration. Deploy `notifyDirectChat` and `notifyGroupChat` from the `chat-notifications` codebase.
 
-For Apple builds, use an APNs-enabled provisioning profile and upload the matching APNs credential to the app in Firebase. The optional `Runner/Push.entitlements` files use `COMPASS_APS_ENVIRONMENT` to select the provisioning environment. For the web build, set `COMPASS_WEB_PUSH_KEY` to the project's public Web Push key.
+For Apple builds, use an APNs-enabled provisioning profile and upload the matching APNs credential to the app in Firebase. For a push-enabled Xcode build, set `COMPASS_IOS_SIGNING_ENTITLEMENTS=Runner/Push.entitlements` on iOS or `COMPASS_MACOS_SIGNING_ENTITLEMENTS=Runner/Push.entitlements` on macOS. Set `COMPASS_APS_ENVIRONMENT` to the environment in the provisioning profile. Apple targets load Firebase from their bundled `GoogleService-Info.plist`, which must match the signed bundle identifier. For the web build, set `COMPASS_WEB_PUSH_KEY` to the project's public Web Push key.
 
 ## Calendar subscriptions
 

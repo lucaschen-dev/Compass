@@ -13,8 +13,14 @@ class FirebaseBootstrap {
       return;
     }
     try {
+      final usesAppleConfig =
+          !kIsWeb &&
+          (defaultTargetPlatform == TargetPlatform.iOS ||
+              defaultTargetPlatform == TargetPlatform.macOS);
       await Firebase.initializeApp(
-        options: DefaultFirebaseOptions.currentPlatform,
+        options: usesAppleConfig
+            ? null
+            : DefaultFirebaseOptions.currentPlatform,
       );
       isReady = true;
     } catch (error, stack) {
