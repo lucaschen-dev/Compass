@@ -5,6 +5,7 @@ import 'package:share_plus/share_plus.dart';
 
 import 'app_ui.dart';
 import 'data/school_registry.dart';
+import 'school_logo.dart';
 
 class SchoolApplicationsPage extends StatefulWidget {
   const SchoolApplicationsPage({
@@ -483,12 +484,7 @@ class _ApplicationLogo extends StatelessWidget {
       ),
       child: image == null
           ? fallback
-          : Image.memory(
-              image,
-              fit: BoxFit.contain,
-              excludeFromSemantics: true,
-              errorBuilder: (_, _, _) => fallback,
-            ),
+          : SchoolLogoImage(bytes: image, placeholder: fallback),
     );
   }
 }

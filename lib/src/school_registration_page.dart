@@ -461,7 +461,7 @@ class _SchoolRegistrationPageState extends State<SchoolRegistrationPage> {
         _attachment(
           label: 'School logo',
           hint: 'Square PNG, JPEG or WebP · up to $schoolLogoSourceLimitLabel',
-          fileName: _logo == null ? null : 'Transparent logo attached',
+          fileName: _logo == null ? null : 'Black-and-white logo attached',
           icon: Icons.image_outlined,
           onPressed: () => _pickAttachment(
             () => chooseSchoolLogo(context, pick: widget.pickLogo),
@@ -469,13 +469,12 @@ class _SchoolRegistrationPageState extends State<SchoolRegistrationPage> {
           ),
           preview: _logo == null
               ? null
-              : Image.memory(
-                  _logo!,
-                  width: 36,
-                  height: 36,
-                  fit: BoxFit.contain,
-                  excludeFromSemantics: true,
-                  errorBuilder: (_, _, _) => const Icon(Icons.image_outlined),
+              : SizedBox.square(
+                  dimension: 36,
+                  child: SchoolLogoImage(
+                    bytes: _logo!,
+                    placeholder: const Icon(Icons.image_outlined),
+                  ),
                 ),
         ),
         _attachment(

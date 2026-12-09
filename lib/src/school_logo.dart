@@ -29,7 +29,7 @@ Future<Uint8List?> chooseSchoolLogo(
           Text('The original file may be up to $schoolLogoSourceLimitLabel.'),
           SizedBox(height: 12),
           Text(
-            'Compass clears the background and saves a transparent PNG. A plain background gives the clearest result.',
+            'Compass saves the logo in black and white and makes a detected plain background transparent.',
           ),
         ],
       ),
@@ -68,13 +68,77 @@ Future<Uint8List?> pickSchoolLogoFile() async {
   return prepareSchoolLogo(await file.readAsBytes());
 }
 
-final _schoolLogoArtwork = Expando<Future<Uint8List>>();
+class SchoolLogoImage extends StatelessWidget {
+  const SchoolLogoImage({
+    super.key,
+    required this.bytes,
+    required this.placeholder,
+  });
 
-Future<Uint8List> schoolLogoArtwork(Uint8List source) =>
-    _schoolLogoArtwork[source] ??= prepareSchoolLogo(source)
-        .catchError((Object _) => source);
+  final Uint8List bytes;
+  final Widget placeholder;
+
+  static const _invert = ColorFilter.matrix(<double>[
+    -1,
+    0,
+    0,
+    0,
+    255,
+    0,
+    -1,
+    0,
+    0,
+    255,
+    0,
+    0,
+    -1,
+    0,
+    255,
+    0,
+    0,
+    0,
+    1,
+    0,
+  ]);
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<_LogoArtwork?>(
+    key: ObjectKey(bytes),
+    future: _logoArtwork[bytes] ??= _processLogo(
+      bytes,
+      requireSquare: false,
+    ).then<_LogoArtwork?>((artwork) => artwork, onError: (Object _) => null),
+    builder: (context, snapshot) {
+      final artwork = snapshot.data;
+      if (artwork == null) return placeholder;
+      final image = Image.memory(
+        artwork.bytes,
+        fit: BoxFit.contain,
+        excludeFromSemantics: true,
+        errorBuilder: (_, _, _) => placeholder,
+      );
+      final dark = Theme.of(context).brightness == Brightness.dark;
+      return artwork.lightInk == null || artwork.lightInk == dark
+          ? image
+          : ColorFiltered(colorFilter: _invert, child: image);
+    },
+  );
+}
+
+typedef _LogoArtwork = ({Uint8List bytes, bool? lightInk});
+
+final _logoArtwork = Expando<Future<_LogoArtwork?>>();
 
 Future<Uint8List> prepareSchoolLogo(Uint8List source) async {
+  final artwork = await _processLogo(source, requireSquare: true);
+  _logoArtwork[artwork.bytes] = Future.value(artwork);
+  return artwork.bytes;
+}
+
+Future<_LogoArtwork> _processLogo(
+  Uint8List source, {
+  required bool requireSquare,
+}) async {
   if (source.length > schoolLogoSourceMaxBytes) {
     throw const SchoolRegistrationException(
       'Choose a logo up to $schoolLogoSourceLimitLabel.',
@@ -87,19 +151,24 @@ Future<Uint8List> prepareSchoolLogo(Uint8List source) async {
     final codec = await ui.instantiateImageCodecWithSize(
       buffer,
       getTargetSize: (width, height) {
-        if (width != height) {
+        if (requireSquare && width != height) {
           throw const SchoolRegistrationException(
             'The logo must be square. Choose an image with equal width and height.',
           );
         }
-        final edge = width.clamp(1, 720);
-        return ui.TargetImageSize(width: edge, height: edge);
+        final longestSide = width > height ? width : height;
+        if (longestSide <= 720) {
+          return ui.TargetImageSize(width: width, height: height);
+        }
+        return ui.TargetImageSize(
+          width: (width * 720 / longestSide).round().clamp(1, 720),
+          height: (height * 720 / longestSide).round().clamp(1, 720),
+        );
       },
     );
     try {
       final frame = (await codec.getNextFrame()).image;
       try {
-        final edge = frame.width;
         final bytes = (await frame.toByteData(
           format: ui.ImageByteFormat.rawRgba,
         ))!;
@@ -107,8 +176,16 @@ Future<Uint8List> prepareSchoolLogo(Uint8List source) async {
           bytes.offsetInBytes,
           bytes.lengthInBytes,
         );
-        _clearLogoBackground(pixels, edge);
-        return await _encodeLogo(pixels, edge);
+        final hasCutout = _clearLogoBackground(
+          pixels,
+          frame.width,
+          frame.height,
+        );
+        final lightInk = _makeMonochrome(pixels);
+        return (
+          bytes: await _encodeLogo(pixels, frame.width, frame.height),
+          lightInk: hasCutout ? lightInk : null,
+        );
       } finally {
         frame.dispose();
       }
@@ -124,23 +201,20 @@ Future<Uint8List> prepareSchoolLogo(Uint8List source) async {
   }
 }
 
-void _clearLogoBackground(Uint8List pixels, int edge) {
+bool _clearLogoBackground(Uint8List pixels, int width, int height) {
+  final pixelCount = width * height;
   final perimeter = {
-    for (var i = 0; i < edge; i++) ...[
-      i,
-      edge * (edge - 1) + i,
-      i * edge,
-      i * edge + edge - 1,
-    ],
+    for (var x = 0; x < width; x++) ...[x, (height - 1) * width + x],
+    for (var y = 0; y < height; y++) ...[y * width, (y + 1) * width - 1],
   };
-  final hasTransparentEdge = perimeter.any((i) => pixels[i * 4 + 3] == 0);
+  final hasTransparentEdge = perimeter.any((i) => pixels[i * 4 + 3] < 16);
   final samples = hasTransparentEdge
-      ? Iterable<int>.generate(edge * edge)
-            .where((i) => pixels[i * 4 + 3] >= 240)
+      ? Iterable<int>.generate(pixelCount)
       : perimeter;
   final clusters = <int, List<int>>{};
   for (final pixel in samples) {
     final offset = pixel * 4;
+    if (pixels[offset + 3] != 255) continue;
     final r = pixels[offset], g = pixels[offset + 1], b = pixels[offset + 2];
     final shade = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
     final sample = clusters.putIfAbsent(shade, () => [0, 0, 0, 0]);
@@ -149,26 +223,29 @@ void _clearLogoBackground(Uint8List pixels, int edge) {
     sample[2] += g;
     sample[3] += b;
   }
-  if (clusters.isEmpty) {
-    throw const SchoolRegistrationException(
-      'Choose an image with a visible logo.',
-    );
-  }
+  if (clusters.isEmpty) return hasTransparentEdge;
   final sample = clusters.values.reduce((a, b) => a[0] >= b[0] ? a : b);
   final red = sample[1] ~/ sample[0];
   final green = sample[2] ~/ sample[0];
   final blue = sample[3] ~/ sample[0];
-  final queue = Int32List(edge * edge);
-  var length = 0;
 
-  bool matchesBackground(int offset) =>
-      (pixels[offset] - red).abs() <= 30 &&
-      (pixels[offset + 1] - green).abs() <= 30 &&
-      (pixels[offset + 2] - blue).abs() <= 30;
+  bool matchesBackground(int offset) {
+    // rawRgba is premultiplied. Compare with the candidate color at the same alpha.
+    final alpha = pixels[offset + 3];
+    final tolerance = (hasTransparentEdge ? 36 : 18) * alpha;
+    return alpha > 0 &&
+        (pixels[offset] * 255 - red * alpha).abs() <= tolerance &&
+        (pixels[offset + 1] * 255 - green * alpha).abs() <= tolerance &&
+        (pixels[offset + 2] * 255 - blue * alpha).abs() <= tolerance;
+  }
 
   if (hasTransparentEdge) {
-    // A pre-cut logo can still have a solid plate inside its transparent
-    // margins. Require a dominant, contrasting plate before removing it.
+    // Some logos have transparent corners around a flat circular plate.
+    // Keep existing cutouts unless a large plate surrounds contrasting artwork.
+    final channels = [red, green, blue]..sort();
+    final isPaleMatte = channels.first >= 235;
+    final isColoredPlate = channels.last - channels.first >= 45;
+    if (!isPaleMatte && !isColoredPlate) return true;
     var backing = 0;
     var foreground = 0;
     for (var offset = 0; offset < pixels.length; offset += 4) {
@@ -179,43 +256,32 @@ void _clearLogoBackground(Uint8List pixels, int edge) {
         foreground++;
       }
     }
-    if (backing < edge * edge * .42 ||
-        foreground < backing * .035 ||
-        foreground > backing * .45) {
-      return;
-    }
-    // Remove the antialiased rim of the original plate before clearing
-    // its interior. At this point the lettering still has its original edges.
-    final rim = <int>[];
-    final depth = (edge / 160).ceil();
-    for (var y = 0; y < edge; y++) {
-      for (var x = 0; x < edge; x++) {
-        final i = y * edge + x;
-        if (pixels[i * 4 + 3] == 0) continue;
-        if (x < depth ||
-            x >= edge - depth ||
-            y < depth ||
-            y >= edge - depth ||
-            pixels[(i - depth) * 4 + 3] < 240 ||
-            pixels[(i + depth) * 4 + 3] < 240 ||
-            pixels[(i - depth * edge) * 4 + 3] < 240 ||
-            pixels[(i + depth * edge) * 4 + 3] < 240) {
-          rim.add(i);
-        }
+    if (backing >= pixelCount * .42 &&
+        foreground >= backing * .035 &&
+        foreground <= backing * .45) {
+      _clearPlateRim(pixels, width, height);
+      for (var offset = 0; offset < pixels.length; offset += 4) {
+        if (matchesBackground(offset)) pixels.fillRange(offset, offset + 4, 0);
       }
     }
-    for (final i in rim) {
-      pixels.fillRange(i * 4, i * 4 + 4, 0);
-    }
-    for (var offset = 0; offset < pixels.length; offset += 4) {
-      if (matchesBackground(offset)) pixels.fillRange(offset, offset + 4, 0);
-    }
-    return;
+    return true;
   }
 
+  // A busy image can have a dominant color. Only clear an unbroken matte
+  // when the same color also covers most of the frame and its corners.
+  final corners = {0, width - 1, pixelCount - width, pixelCount - 1};
+  if (perimeter.where((i) => matchesBackground(i * 4)).length <
+          perimeter.length * .75 ||
+      corners.where((i) => matchesBackground(i * 4)).length <
+          corners.length * .75) {
+    return false;
+  }
+
+  final queue = Int32List(pixelCount);
+  var length = 0;
   void clearIfBackground(int index) {
     final offset = index * 4;
-    if (pixels[offset + 3] == 0 || !matchesBackground(offset)) return;
+    if (!matchesBackground(offset)) return;
     pixels.fillRange(offset, offset + 4, 0);
     queue[length++] = index;
   }
@@ -225,26 +291,71 @@ void _clearLogoBackground(Uint8List pixels, int edge) {
   }
   for (var cursor = 0; cursor < length; cursor++) {
     final index = queue[cursor];
-    final x = index % edge;
+    final x = index % width;
     if (x > 0) clearIfBackground(index - 1);
-    if (x < edge - 1) clearIfBackground(index + 1);
-    if (index >= edge) clearIfBackground(index - edge);
-    if (index < edge * (edge - 1)) clearIfBackground(index + edge);
+    if (x < width - 1) clearIfBackground(index + 1);
+    if (index >= width) clearIfBackground(index - width);
+    if (index < pixelCount - width) clearIfBackground(index + width);
   }
 
-  if (length == edge * edge) {
-    throw const SchoolRegistrationException(
-      'The image is empty after removing its background. Choose an image with a visible logo.',
-    );
+  return length > 0;
+}
+
+void _clearPlateRim(Uint8List pixels, int width, int height) {
+  // A light fringe can be baked into the edge of a previously cropped plate.
+  // Take the edge from the original alpha before clearing the flat fill.
+  final depth = ((width < height ? width : height) / 100).ceil();
+  final rim = <int>[];
+  bool isEdge(int index) => pixels[index * 4 + 3] < 240;
+  for (var y = 0; y < height; y++) {
+    for (var x = 0; x < width; x++) {
+      final index = y * width + x;
+      if (pixels[index * 4 + 3] == 0) continue;
+      if (x < depth ||
+          x >= width - depth ||
+          y < depth ||
+          y >= height - depth ||
+          isEdge(index - depth) ||
+          isEdge(index + depth) ||
+          isEdge(index - depth * width) ||
+          isEdge(index + depth * width)) {
+        rim.add(index);
+      }
+    }
+  }
+  for (final index in rim) {
+    pixels.fillRange(index * 4, index * 4 + 4, 0);
   }
 }
 
-Future<Uint8List> _encodeLogo(Uint8List pixels, int edge) async {
+bool _makeMonochrome(Uint8List pixels) {
+  var totalGray = 0;
+  var totalAlpha = 0;
+  for (var offset = 0; offset < pixels.length; offset += 4) {
+    final gray =
+        (54 * pixels[offset] +
+            183 * pixels[offset + 1] +
+            19 * pixels[offset + 2] +
+            128) >>
+        8;
+    pixels[offset] = pixels[offset + 1] = pixels[offset + 2] = gray;
+    totalGray += gray;
+    totalAlpha += pixels[offset + 3];
+  }
+  if (totalAlpha == 0) {
+    throw const SchoolRegistrationException(
+      'Choose an image with a visible logo.',
+    );
+  }
+  return totalGray * 2 > totalAlpha;
+}
+
+Future<Uint8List> _encodeLogo(Uint8List pixels, int width, int height) async {
   final buffer = await ui.ImmutableBuffer.fromUint8List(pixels);
   final descriptor = ui.ImageDescriptor.raw(
     buffer,
-    width: edge,
-    height: edge,
+    width: width,
+    height: height,
     pixelFormat: ui.PixelFormat.rgba8888,
   );
   try {

@@ -233,7 +233,7 @@ void main() {
           expect(verificationEmails, ['casey@personal.example']);
           expect(drafts, isEmpty);
           expect(find.text('School name'), findsOne);
-          expect(find.text('Transparent logo attached'), findsOne);
+          expect(find.text('Black-and-white logo attached'), findsOne);
           expect(find.text('Harbor Courses.pdf'), findsOne);
 
           verified = true;

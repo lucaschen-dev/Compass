@@ -6,7 +6,6 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 
-import 'compass_backdrop.dart';
 import 'school_logo.dart';
 import 'school_demo.dart';
 
@@ -22,7 +21,11 @@ class CompassMark extends StatelessWidget {
     label: 'Compass logo',
     child: CustomPaint(
       size: Size.square(size),
-      painter: _CompassPainter(Theme.of(context).colorScheme.onSurface),
+      painter: _CompassPainter(
+        Theme.of(context).brightness == Brightness.dark
+            ? Colors.white
+            : Colors.black,
+      ),
     ),
   );
 }
@@ -92,9 +95,7 @@ class SchoolMark extends StatelessWidget {
   final bool circular;
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final accent = compassSchoolAccent(theme, school.brandColor);
+    final dark = Theme.of(context).brightness == Brightness.dark;
     final mark = switch (school.id) {
       'alderline' => Icons.forest_outlined,
       'cedarbrook' => Icons.water_outlined,
@@ -103,34 +104,22 @@ class SchoolMark extends StatelessWidget {
     final glyph = Icon(
       mark,
       size: size * (circular ? .54 : .68),
-      color: accent,
+      color: dark ? Colors.white : Colors.black,
     );
     final logo = school.logoBytes;
     final radius = BorderRadius.circular(size * .3);
     final artwork = logo == null
         ? glyph
-        : FutureBuilder<Uint8List>(
-            future: schoolLogoArtwork(logo),
-            builder: (context, snapshot) {
-              final bytes = snapshot.data;
-              return bytes == null
-                  ? glyph
-                  : Image.memory(
-                      bytes,
-                      fit: BoxFit.contain,
-                      errorBuilder: (_, _, _) => glyph,
-                    );
-            },
-          );
+        : SchoolLogoImage(bytes: logo, placeholder: glyph);
     return Semantics(
       label: '${school.name} logo',
       child: Container(
         width: size,
         height: size,
         decoration: BoxDecoration(
-          color: school.brandColor == null
-              ? colors.primaryContainer
-              : Color.alphaBlend(accent.withValues(alpha: .14), colors.surface),
+          color: circular || logo == null
+              ? (dark ? const Color(0xff262626) : const Color(0xffededed))
+              : Colors.transparent,
           shape: circular ? BoxShape.circle : BoxShape.rectangle,
           borderRadius: circular ? null : radius,
         ),
